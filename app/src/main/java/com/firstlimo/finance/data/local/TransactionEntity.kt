@@ -20,7 +20,9 @@ data class TransactionEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val isDeleted: Boolean,
-    val isSynced: Boolean
+    val isSynced: Boolean,
+    val isSettled: Boolean = false,
+    val settlementId: String? = null
 ) {
     fun toDomain(): FinancialTransaction {
         return FinancialTransaction(
@@ -36,7 +38,9 @@ data class TransactionEntity(
             createdAt = createdAt,
             updatedAt = updatedAt,
             isDeleted = isDeleted,
-            isSynced = isSynced
+            isSynced = isSynced,
+            isSettled = isSettled,
+            settlementId = settlementId
         )
     }
 
@@ -55,7 +59,9 @@ data class TransactionEntity(
                 createdAt = domain.createdAt,
                 updatedAt = domain.updatedAt,
                 isDeleted = domain.isDeleted,
-                isSynced = domain.isSynced
+                isSynced = domain.isSynced,
+                isSettled = domain.isSettled,
+                settlementId = domain.settlementId
             )
         }
     }

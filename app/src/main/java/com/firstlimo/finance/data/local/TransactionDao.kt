@@ -39,4 +39,22 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE userId = :userId AND isDeleted = 0")
     suspend fun getTransactionsListForUser(userId: String): List<TransactionEntity>
+
+    @Query(
+        "SELECT * FROM transactions WHERE userId = :userId AND isDeleted = 0 AND isSettled = 0 " +
+            "AND type IN ('COLLECTION', 'EXPENSE', 'COMMISSION') AND timestamp <= :endTimestamp"
+    )
+    suspend fun getUnsettledLimoTransactionsUpTo(userId: String, endTimestamp: Long): List<TransactionEntity>
+
+    @Query(
+        "UPDATE transactions SET isSettled = 1, settlementId = :settlementId, updatedAt = :updatedAt, isSynced = 0 " +
+            "WHERE userId = :userId AND isDeleted = 0 AND isSettled = 0 " +
+            "AND type IN ('COLLECTION', 'EXPENSE', 'COMMISSION') AND timestamp <= :endTimestamp"
+    )
+    suspend fun markLimoTransactionsSettledUpTo(
+        userId: String,
+        endTimestamp: Long,
+        settlementId: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 }

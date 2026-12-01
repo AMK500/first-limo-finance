@@ -8,13 +8,19 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [TransactionEntity::class, CustomerEntity::class, DebtTransactionEntity::class],
-    version = 5,
+    entities = [
+        TransactionEntity::class,
+        CustomerEntity::class,
+        DebtTransactionEntity::class,
+        AccountClosingEntity::class
+    ],
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun customerDao(): CustomerDao
+    abstract fun accountClosingDao(): AccountClosingDao
 
     companion object {
         @Volatile
@@ -72,6 +78,38 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `transactions` ADD COLUMN `isSettled` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `transactions` ADD COLUMN `settlementId` TEXT DEFAULT NULL")
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `account_closings` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `userId` TEXT NOT NULL,
+                        `startTimestamp` INTEGER NOT NULL,
+                        `endTimestamp` INTEGER NOT NULL,
+                        `startDateString` TEXT NOT NULL,
+                        `startTimeString` TEXT NOT NULL,
+                        `endDateString` TEXT NOT NULL,
+                        `endTimeString` TEXT NOT NULL,
+                        `totalCollection` REAL NOT NULL,
+                        `totalExpense` REAL NOT NULL,
+                        `totalCommission` REAL NOT NULL,
+                        `netAmount` REAL NOT NULL,
+                        `transactionCount` INTEGER NOT NULL,
+                        `startReferenceTitle` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `isSynced` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -79,7 +117,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "first_limo_finance.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

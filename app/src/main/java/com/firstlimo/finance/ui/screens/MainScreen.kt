@@ -34,6 +34,7 @@ fun MainScreen(
     authViewModel: AuthViewModel,
     onNavigateToCustomerDetail: (CustomerEntity) -> Unit,
     onNavigateToHistory: () -> Unit,
+    onNavigateToClosingReport: () -> Unit,
     onNavigateToAnalytics: () -> Unit,
     onLoggedOut: () -> Unit
 ) {
@@ -142,6 +143,7 @@ fun MainScreen(
                     DashboardScreen(
                         viewModel = financialViewModel,
                         onNavigateToHistory = onNavigateToHistory,
+                        onNavigateToClosingReport = onNavigateToClosingReport,
                         onNavigateToAnalytics = onNavigateToAnalytics,
                         onNavigateToSettings = { selectedTab = MainTab.MORE }
                     )

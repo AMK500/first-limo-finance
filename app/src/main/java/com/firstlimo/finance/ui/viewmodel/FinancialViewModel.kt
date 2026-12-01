@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.firstlimo.finance.data.local.AccountClosingEntity
 import com.firstlimo.finance.data.local.AppDatabase
+import com.firstlimo.finance.data.model.ClosingReportData
 import com.firstlimo.finance.data.model.FinancialSummary
 import com.firstlimo.finance.data.model.FinancialTransaction
 import com.firstlimo.finance.data.model.GitHubRelease
@@ -13,6 +15,7 @@ import com.firstlimo.finance.data.remote.FirestoreSyncService
 import com.firstlimo.finance.data.remote.GitHubUpdateService
 import com.firstlimo.finance.data.repository.FinancialRepository
 import com.firstlimo.finance.utils.BackupManager
+import com.firstlimo.finance.utils.DateUtils
 import com.firstlimo.finance.utils.InstallerUtils
 import com.firstlimo.finance.utils.NetworkMonitor
 import kotlinx.coroutines.flow.*
@@ -26,7 +29,8 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
         transactionDao = database.transactionDao(),
         firestoreSyncService = firestoreSyncService,
         context = application,
-        customerDao = database.customerDao()
+        customerDao = database.customerDao(),
+        accountClosingDao = database.accountClosingDao()
     )
     private val networkMonitor = NetworkMonitor(application)
     private val updateService = GitHubUpdateService()
@@ -35,9 +39,9 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
     val currentAppVersion: String
         get() = try {
             val pInfo = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-            pInfo.versionName ?: "2.10"
+            pInfo.versionName ?: "2.11"
         } catch (e: Exception) {
-            "2.10"
+            "2.11"
         }
 
     val currentVersionCode: Long
@@ -50,7 +54,7 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
                 pInfo.versionCode.toLong()
             }
         } catch (e: Exception) {
-            22L
+            23L
         }
 
     // هوية المستخدم الحالي
@@ -71,6 +75,18 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
             else repository.getFinancialSummary(userId)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FinancialSummary())
+
+    // سجل تقفيلات الحسابات السابقة
+    val accountClosings: StateFlow<List<AccountClosingEntity>> = _currentUserId
+        .flatMapLatest { userId ->
+            if (userId.isEmpty()) flowOf(emptyList())
+            else repository.getClosings(userId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // بيانات تقرير التقفيل الحالي المفتوح للعرض أو التنفيذ
+    private val _activeClosingReport = MutableStateFlow<ClosingReportData?>(null)
+    val activeClosingReport: StateFlow<ClosingReportData?> = _activeClosingReport
 
     // حالة الاتصال والمزامنة
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -115,9 +131,12 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val currentList = repository.getTransactions(userId).firstOrNull() ?: emptyList()
             if (currentList.isEmpty()) {
-                val restored = BackupManager.restoreBackup(getApplication(), userId)
-                if (!restored.isNullOrEmpty()) {
-                    repository.restoreTransactionsFromBackup(restored)
+                val backup = BackupManager.restoreComprehensiveBackup(getApplication(), userId)
+                if (backup != null && (backup.financialTransactions.isNotEmpty() || backup.accountClosings.isNotEmpty())) {
+                    repository.restoreTransactionsFromBackup(
+                        backup.financialTransactions,
+                        backup.accountClosings
+                    )
                 }
             }
         }
@@ -129,6 +148,13 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
                 .catch { e -> e.printStackTrace() }
                 .collect { remoteList ->
                     repository.syncRemoteTransactionsToLocal(remoteList)
+                }
+        }
+        viewModelScope.launch {
+            firestoreSyncService.listenToUserClosings(userId)
+                .catch { e -> e.printStackTrace() }
+                .collect { remoteClosings ->
+                    repository.syncRemoteClosingsToLocal(remoteClosings)
                 }
         }
     }
@@ -158,13 +184,17 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
         val userId = _currentUserId.value
         if (userId.isEmpty()) return
 
+        val now = System.currentTimeMillis()
+        val parsedTimestamp = DateUtils.parseDateTimeToMillis(date, time, now)
+
         val newTx = FinancialTransaction(
             userId = userId,
             type = type,
             amount = amount,
-            notes = notes,
+            timestamp = parsedTimestamp,
             dateString = date,
             timeString = time,
+            notes = notes,
             receiptImagePath = receiptImagePath
         )
 
@@ -175,7 +205,17 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateTransaction(transaction: FinancialTransaction) {
         viewModelScope.launch {
-            repository.saveTransaction(transaction.copy(updatedAt = System.currentTimeMillis()))
+            val parsedTs = DateUtils.parseDateTimeToMillis(
+                transaction.dateString,
+                transaction.timeString,
+                transaction.timestamp
+            )
+            repository.saveTransaction(
+                transaction.copy(
+                    timestamp = parsedTs,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
         }
     }
 
@@ -183,6 +223,203 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteTransaction(transaction)
         }
+    }
+
+    // ==========================================
+    // منطق مراجعة وتقفيل حساب فرست ليموزين
+    // ==========================================
+
+    /**
+     * فتح تقرير تقفيل حساب فرست ليموزين بدءاً من معاملة معينة وحتى الوقت الحالي اللحظي
+     */
+    fun openClosingFromTransaction(startTx: FinancialTransaction) {
+        val now = System.currentTimeMillis()
+        val startTs = startTx.timestamp
+        val included = transactions.value.filter { tx ->
+            !tx.isDeleted &&
+                tx.timestamp >= startTs &&
+                tx.timestamp <= now &&
+                (tx.type == TransactionType.COLLECTION ||
+                    tx.type == TransactionType.EXPENSE ||
+                    tx.type == TransactionType.COMMISSION)
+        }.sortedBy { it.timestamp }
+
+        buildAndSetReport(
+            startTimestamp = startTs,
+            endTimestamp = now,
+            startDateString = startTx.dateString.ifBlank { DateUtils.formatDate(startTs) },
+            startTimeString = startTx.timeString.ifBlank { DateUtils.formatTime(startTs) },
+            startReferenceTitle = "من معاملة: ${startTx.type.titleArabic}" +
+                if (startTx.notes.isNotBlank()) " (${startTx.notes})" else "",
+            included = included
+        )
+    }
+
+    /**
+     * فتح تقرير تقفيل الحساب بدءاً من بعد تقفيلة سابقة وحتى الوقت الحالي، أو عرض تقرير تقفيلة محفوظة
+     */
+    fun openClosingFromPreviousClosing(closing: AccountClosingEntity, viewSavedOnly: Boolean = false) {
+        if (viewSavedOnly) {
+            val included = transactions.value.filter { tx ->
+                !tx.isDeleted &&
+                    (tx.settlementId == closing.id ||
+                        (tx.timestamp in closing.startTimestamp..closing.endTimestamp &&
+                            (tx.type == TransactionType.COLLECTION ||
+                                tx.type == TransactionType.EXPENSE ||
+                                tx.type == TransactionType.COMMISSION)))
+            }.sortedBy { it.timestamp }
+
+            _activeClosingReport.value = ClosingReportData(
+                startTimestamp = closing.startTimestamp,
+                endTimestamp = closing.endTimestamp,
+                startDateString = closing.startDateString,
+                startTimeString = closing.startTimeString,
+                endDateString = closing.endDateString,
+                endTimeString = closing.endTimeString,
+                startReferenceTitle = closing.startReferenceTitle.ifBlank { "تقفيلة حساب سابقة" },
+                totalCollection = closing.totalCollection,
+                totalExpense = closing.totalExpense,
+                totalCommission = closing.totalCommission,
+                netAmount = closing.netAmount,
+                includedTransactions = included,
+                isAlreadyClosed = true,
+                existingClosingId = closing.id
+            )
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val startTs = closing.endTimestamp
+        val included = transactions.value.filter { tx ->
+            !tx.isDeleted &&
+                tx.timestamp > startTs &&
+                tx.timestamp <= now &&
+                (tx.type == TransactionType.COLLECTION ||
+                    tx.type == TransactionType.EXPENSE ||
+                    tx.type == TransactionType.COMMISSION)
+        }.sortedBy { it.timestamp }
+
+        buildAndSetReport(
+            startTimestamp = startTs,
+            endTimestamp = now,
+            startDateString = closing.endDateString,
+            startTimeString = closing.endTimeString,
+            startReferenceTitle = "من بعد تقفيلة ${closing.endDateString} (${closing.endTimeString})",
+            included = included
+        )
+    }
+
+    /**
+     * فتح تقرير تقفيل للدورة المفتوحة الحالية (كافة العمليات غير المقفلة حتى الآن)
+     */
+    fun openCurrentCycleClosing() {
+        val now = System.currentTimeMillis()
+        val unsettledLimo = transactions.value.filter { tx ->
+            !tx.isDeleted &&
+                !tx.isSettled &&
+                (tx.type == TransactionType.COLLECTION ||
+                    tx.type == TransactionType.EXPENSE ||
+                    tx.type == TransactionType.COMMISSION)
+        }.sortedBy { it.timestamp }
+
+        val lastClosing = accountClosings.value.firstOrNull()
+        val earliestTx = unsettledLimo.firstOrNull()
+        val startTs = earliestTx?.timestamp ?: lastClosing?.endTimestamp ?: now
+        val startDate = earliestTx?.dateString?.ifBlank { DateUtils.formatDate(startTs) }
+            ?: lastClosing?.endDateString ?: DateUtils.formatDate(now)
+        val startTime = earliestTx?.timeString?.ifBlank { DateUtils.formatTime(startTs) }
+            ?: lastClosing?.endTimeString ?: DateUtils.formatTime(now)
+        val refTitle = if (lastClosing != null) {
+            "الدورة الحالية (منذ آخر تقفيلة ${lastClosing.endDateString})"
+        } else {
+            "الدورة الحالية (من أول معاملة مسجلة)"
+        }
+
+        buildAndSetReport(
+            startTimestamp = startTs,
+            endTimestamp = now,
+            startDateString = startDate,
+            startTimeString = startTime,
+            startReferenceTitle = refTitle,
+            included = unsettledLimo
+        )
+    }
+
+    private fun buildAndSetReport(
+        startTimestamp: Long,
+        endTimestamp: Long,
+        startDateString: String,
+        startTimeString: String,
+        startReferenceTitle: String,
+        included: List<FinancialTransaction>
+    ) {
+        var totalCollection = 0.0
+        var totalExpense = 0.0
+        var totalCommission = 0.0
+
+        for (tx in included) {
+            when (tx.type) {
+                TransactionType.COLLECTION -> totalCollection += tx.amount
+                TransactionType.EXPENSE -> totalExpense += tx.amount
+                TransactionType.COMMISSION -> totalCommission += tx.amount
+                else -> {}
+            }
+        }
+        val netAmount = totalCollection - totalExpense - totalCommission
+
+        _activeClosingReport.value = ClosingReportData(
+            startTimestamp = startTimestamp,
+            endTimestamp = endTimestamp,
+            startDateString = startDateString,
+            startTimeString = startTimeString,
+            endDateString = DateUtils.formatDate(endTimestamp),
+            endTimeString = DateUtils.formatTime(endTimestamp),
+            startReferenceTitle = startReferenceTitle,
+            totalCollection = totalCollection,
+            totalExpense = totalExpense,
+            totalCommission = totalCommission,
+            netAmount = netAmount,
+            includedTransactions = included,
+            isAlreadyClosed = false
+        )
+    }
+
+    /**
+     * تنفيذ وحفظ تقفيل الحساب اليوم وتصفير العدادات الحالية لبدء دورة جديدة من الصفر
+     */
+    fun confirmAccountClosing(notes: String = "", onCompleted: () -> Unit = {}) {
+        val userId = _currentUserId.value
+        val report = _activeClosingReport.value
+        if (userId.isEmpty() || report == null || report.isAlreadyClosed) return
+
+        val closeMoment = System.currentTimeMillis()
+        val endTs = maxOf(report.endTimestamp, closeMoment)
+
+        viewModelScope.launch {
+            val entity = AccountClosingEntity(
+                userId = userId,
+                startTimestamp = report.startTimestamp,
+                endTimestamp = endTs,
+                startDateString = report.startDateString,
+                startTimeString = report.startTimeString,
+                endDateString = DateUtils.formatDate(endTs),
+                endTimeString = DateUtils.formatTime(endTs),
+                totalCollection = report.totalCollection,
+                totalExpense = report.totalExpense,
+                totalCommission = report.totalCommission,
+                netAmount = report.netAmount,
+                transactionCount = report.includedTransactions.size,
+                startReferenceTitle = report.startReferenceTitle,
+                notes = notes.trim()
+            )
+            repository.closeAccountAndResetCounters(entity)
+            _activeClosingReport.value = null
+            onCompleted()
+        }
+    }
+
+    fun clearActiveClosingReport() {
+        _activeClosingReport.value = null
     }
 
     // استرجاع النسخة الاحتياطية يدوياً

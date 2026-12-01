@@ -18,7 +18,9 @@ data class FinancialTransaction(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false,
-    val isSynced: Boolean = false
+    val isSynced: Boolean = false,
+    val isSettled: Boolean = false,
+    val settlementId: String? = null
 ) {
     // التحويل إلى Map لـ Firestore
     fun toMap(): Map<String, Any?> {
@@ -34,7 +36,9 @@ data class FinancialTransaction(
             "receiptImagePath" to receiptImagePath,
             "createdAt" to createdAt,
             "updatedAt" to updatedAt,
-            "isDeleted" to isDeleted
+            "isDeleted" to isDeleted,
+            "isSettled" to isSettled,
+            "settlementId" to settlementId
         )
     }
 
@@ -53,7 +57,9 @@ data class FinancialTransaction(
                 createdAt = (map["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 updatedAt = (map["updatedAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 isDeleted = map["isDeleted"] as? Boolean ?: false,
-                isSynced = true
+                isSynced = true,
+                isSettled = map["isSettled"] as? Boolean ?: false,
+                settlementId = map["settlementId"] as? String
             )
         }
     }

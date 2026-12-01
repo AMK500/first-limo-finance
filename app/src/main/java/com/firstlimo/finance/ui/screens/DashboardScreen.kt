@@ -30,11 +30,13 @@ import com.firstlimo.finance.ui.viewmodel.FinancialViewModel
 fun DashboardScreen(
     viewModel: FinancialViewModel,
     onNavigateToHistory: () -> Unit,
+    onNavigateToClosingReport: () -> Unit = {},
     onNavigateToAnalytics: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {}
 ) {
     val summary by viewModel.financialSummary.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
+    val accountClosings by viewModel.accountClosings.collectAsState()
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val downloadProgress by viewModel.downloadProgress.collectAsState()
 
@@ -42,6 +44,7 @@ fun DashboardScreen(
     var selectedSheetType by remember { mutableStateOf(TransactionType.COLLECTION) }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var showTripCalculator by remember { mutableStateOf(false) }
+    var showClosingPickerModal by remember { mutableStateOf(false) }
 
     // فحص التحديثات بهدوء عند بدء الشاشة
     LaunchedEffect(Unit) {
@@ -190,6 +193,68 @@ fun DashboardScreen(
                 }
             }
 
+            // زر مراجعة وتقفيل الحساب
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showClosingPickerModal = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = AccentGold.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 13.dp, horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(AccentGold.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FactCheck,
+                                    contentDescription = null,
+                                    tint = AccentGold,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "مراجعة وتقفيل الحساب",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = AccentGold
+                                )
+                                Text(
+                                    text = if (accountClosings.isNotEmpty()) {
+                                        val last = accountClosings.first()
+                                        "آخر تقفيلة: ${last.endDateString} • اضغط لاختيار نقطة البداية"
+                                    } else {
+                                        "اختيار نقطة البداية وحساب الصافي والتصفير اليومي"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            tint = AccentGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             // أداة تسعير المشاوير والبنزين
             item {
                 Surface(
@@ -329,6 +394,35 @@ fun DashboardScreen(
     if (showTripCalculator) {
         TripPriceCalculatorDialog(
             onDismiss = { showTripCalculator = false }
+        )
+    }
+
+    // نافذة اختيار نقطة البداية لمراجعة وتقفيل الحساب
+    if (showClosingPickerModal) {
+        AccountClosingPickerModal(
+            closings = accountClosings,
+            transactions = transactions,
+            onDismiss = { showClosingPickerModal = false },
+            onSelectCurrentCycle = {
+                showClosingPickerModal = false
+                viewModel.openCurrentCycleClosing()
+                onNavigateToClosingReport()
+            },
+            onSelectTransaction = { selectedTx ->
+                showClosingPickerModal = false
+                viewModel.openClosingFromTransaction(selectedTx)
+                onNavigateToClosingReport()
+            },
+            onSelectClosingAsStart = { closing ->
+                showClosingPickerModal = false
+                viewModel.openClosingFromPreviousClosing(closing, viewSavedOnly = false)
+                onNavigateToClosingReport()
+            },
+            onViewSavedClosing = { closing ->
+                showClosingPickerModal = false
+                viewModel.openClosingFromPreviousClosing(closing, viewSavedOnly = true)
+                onNavigateToClosingReport()
+            }
         )
     }
 }

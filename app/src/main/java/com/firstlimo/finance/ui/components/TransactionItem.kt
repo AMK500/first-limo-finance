@@ -88,6 +88,23 @@ fun TransactionItem(
                             color = TextPrimary
                         )
 
+                        // شارة عملية مقفلة ضمن دورة سابقة
+                        if (transaction.isSettled) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentGold.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "مقفلة ✓",
+                                    fontSize = 10.sp,
+                                    color = AccentGold,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
                         // أيقونة الفاتورة المرفقة إن وجدت
                         if (!transaction.receiptImagePath.isNullOrBlank() && File(transaction.receiptImagePath).exists()) {
                             Spacer(modifier = Modifier.width(8.dp))

@@ -150,6 +150,9 @@ class MainActivity : FragmentActivity() {
                                 onNavigateToHistory = {
                                     navController.navigate("history")
                                 },
+                                onNavigateToClosingReport = {
+                                    navController.navigate("account_closing_report")
+                                },
                                 onNavigateToAnalytics = {
                                     navController.navigate("analytics")
                                 },
@@ -182,6 +185,13 @@ class MainActivity : FragmentActivity() {
 
                         composable("history") {
                             TransactionsHistoryScreen(
+                                viewModel = financialViewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable("account_closing_report") {
+                            AccountClosingReportScreen(
                                 viewModel = financialViewModel,
                                 onBack = { navController.popBackStack() }
                             )

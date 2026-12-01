@@ -1,5 +1,6 @@
 package com.firstlimo.finance.data.remote
 
+import com.firstlimo.finance.data.local.AccountClosingEntity
 import com.firstlimo.finance.data.local.CustomerEntity
 import com.firstlimo.finance.data.local.DebtTransactionEntity
 import com.firstlimo.finance.data.model.FinancialTransaction
@@ -359,6 +360,79 @@ class FirestoreSyncService(
                 "isDeleted" to tx.isDeleted
             )
             batch.set(ref.document(tx.id), map, SetOptions.merge())
+        }
+        batch.commit().await()
+    }
+
+    // ==========================================
+    // 4. سجل تقفيلات الحسابات (Account Closings)
+    // ==========================================
+
+    fun listenToUserClosings(userId: String): Flow<List<AccountClosingEntity>> = callbackFlow {
+        if (userId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+
+        val collection = firestore.collection("users")
+            .document(userId)
+            .collection("account_closings")
+
+        val listener = collection.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                close(error)
+                return@addSnapshotListener
+            }
+
+            if (snapshot != null) {
+                val closings = snapshot.documents.mapNotNull { doc ->
+                    doc.data?.let {
+                        try { AccountClosingEntity.fromMap(it) } catch (_: Exception) { null }
+                    }
+                }
+                trySend(closings)
+            }
+        }
+
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun fetchAllClosings(userId: String): List<AccountClosingEntity> {
+        if (userId.isBlank()) return emptyList()
+        return try {
+            val snapshot = firestore.collection("users")
+                .document(userId)
+                .collection("account_closings")
+                .get()
+                .await()
+            snapshot.documents.mapNotNull { doc ->
+                doc.data?.let {
+                    try { AccountClosingEntity.fromMap(it) } catch (_: Exception) { null }
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            emptyList()
+        }
+    }
+
+    suspend fun uploadClosing(userId: String, closing: AccountClosingEntity) {
+        if (userId.isBlank()) return
+        firestore.collection("users")
+            .document(userId)
+            .collection("account_closings")
+            .document(closing.id)
+            .set(closing.toMap(), SetOptions.merge())
+            .await()
+    }
+
+    suspend fun uploadBatchClosings(userId: String, closings: List<AccountClosingEntity>) {
+        if (userId.isBlank() || closings.isEmpty()) return
+        val batch = firestore.batch()
+        val ref = firestore.collection("users").document(userId).collection("account_closings")
+        for (c in closings) {
+            batch.set(ref.document(c.id), c.toMap(), SetOptions.merge())
         }
         batch.commit().await()
     }

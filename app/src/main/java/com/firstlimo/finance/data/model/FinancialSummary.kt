@@ -24,24 +24,28 @@ data class FinancialSummary(
             var collections = 0.0
             var expenses = 0.0
             var commissions = 0.0
+            var allCommissions = 0.0
             var personalDeposits = 0.0
             var personalExpenses = 0.0
 
             for (tx in activeTransactions) {
                 when (tx.type) {
-                    TransactionType.COLLECTION -> collections += tx.amount
-                    TransactionType.EXPENSE -> expenses += tx.amount
-                    TransactionType.COMMISSION -> commissions += tx.amount
+                    TransactionType.COLLECTION -> if (!tx.isSettled) collections += tx.amount
+                    TransactionType.EXPENSE -> if (!tx.isSettled) expenses += tx.amount
+                    TransactionType.COMMISSION -> {
+                        allCommissions += tx.amount
+                        if (!tx.isSettled) commissions += tx.amount
+                    }
                     TransactionType.PERSONAL_DEPOSIT -> personalDeposits += tx.amount
                     TransactionType.PERSONAL_EXPENSE -> personalExpenses += tx.amount
                 }
             }
 
-            // صافي فرست ليموزين: التحصيل - المصاريف - الكوميسيون
+            // صافي فرست ليموزين للدورة المفتوحة الحالية: التحصيل - المصاريف - الكوميسيون
             val netLimo = collections - expenses - commissions
 
-            // إجمالي النقدية: الكوميسيون (المضاف تلقائياً) + الإيداعات الشخصية - المصاريف الشخصية
-            val personalCash = commissions + personalDeposits - personalExpenses
+            // إجمالي النقدية الشخصية: كافة الكوميسيون المكتسب + الإيداعات الشخصية - المصاريف الشخصية
+            val personalCash = allCommissions + personalDeposits - personalExpenses
 
             // إجمالي السيولة في الحسابين معاً
             val totalLiquidity = netLimo + personalCash

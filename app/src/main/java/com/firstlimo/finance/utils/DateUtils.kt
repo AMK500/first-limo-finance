@@ -31,6 +31,40 @@ object DateUtils {
         return fullDateFormat.format(Date(timestamp))
     }
 
+    fun formatArabicDateTime(dateString: String, timeString: String): String {
+        return if (dateString.isNotBlank() && timeString.isNotBlank()) {
+            "$dateString • $timeString"
+        } else if (dateString.isNotBlank()) {
+            dateString
+        } else {
+            formatDateTime(System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * تحويل التاريخ والوقت النصي إلى Timestamp بالميلي ثانية
+     * مع الحفاظ على دقة الثواني/الميلي ثانية إذا تطابقت الدقيقة مع الوقت اللحظي
+     */
+    fun parseDateTimeToMillis(
+        dateString: String,
+        timeString: String,
+        referenceNow: Long = System.currentTimeMillis()
+    ): Long {
+        val cleanDate = dateString.trim()
+        val cleanTime = timeString.trim()
+        if (cleanDate == formatDate(referenceNow) && cleanTime.equals(formatTime(referenceNow), ignoreCase = true)) {
+            return referenceNow
+        }
+        return try {
+            val combined = "$cleanDate $cleanTime"
+            val fmt12 = SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.ENGLISH)
+            val fmt24 = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ENGLISH)
+            (fmt12.parse(combined) ?: fmt24.parse(combined))?.time ?: referenceNow
+        } catch (_: Exception) {
+            referenceNow
+        }
+    }
+
     fun isToday(dateString: String): Boolean {
         return dateString == getCurrentDate()
     }

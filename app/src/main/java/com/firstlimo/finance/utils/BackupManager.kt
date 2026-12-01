@@ -2,6 +2,7 @@ package com.firstlimo.finance.utils
 
 import android.content.Context
 import android.os.Environment
+import com.firstlimo.finance.data.local.AccountClosingEntity
 import com.firstlimo.finance.data.local.CustomerEntity
 import com.firstlimo.finance.data.local.DebtTransactionEntity
 import com.firstlimo.finance.data.model.FinancialTransaction
@@ -12,11 +13,12 @@ import java.io.FileReader
 import java.io.FileWriter
 
 data class ComprehensiveBackup(
-    val version: Int = 2,
+    val version: Int = 3,
     val phoneNumber: String = "",
     val financialTransactions: List<FinancialTransaction> = emptyList(),
     val customers: List<CustomerEntity> = emptyList(),
     val debtTransactions: List<DebtTransactionEntity> = emptyList(),
+    val accountClosings: List<AccountClosingEntity> = emptyList(),
     val backupTimestamp: Long = System.currentTimeMillis()
 )
 
@@ -44,7 +46,8 @@ object BackupManager {
         transactions: List<FinancialTransaction>,
         phoneNumber: String,
         customers: List<CustomerEntity> = emptyList(),
-        debtTransactions: List<DebtTransactionEntity> = emptyList()
+        debtTransactions: List<DebtTransactionEntity> = emptyList(),
+        accountClosings: List<AccountClosingEntity> = emptyList()
     ): File? {
         return try {
             val dir = getPublicBackupDirectory(context)
@@ -52,11 +55,12 @@ object BackupManager {
             val generalBackupFile = File(dir, "first_limo_latest_backup.json")
 
             val backupData = ComprehensiveBackup(
-                version = 2,
+                version = 3,
                 phoneNumber = phoneNumber,
                 financialTransactions = transactions,
                 customers = customers,
                 debtTransactions = debtTransactions,
+                accountClosings = accountClosings,
                 backupTimestamp = System.currentTimeMillis()
             )
 
