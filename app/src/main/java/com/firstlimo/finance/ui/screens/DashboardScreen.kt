@@ -24,6 +24,7 @@ import com.firstlimo.finance.data.model.TransactionType
 import com.firstlimo.finance.ui.components.*
 import com.firstlimo.finance.ui.theme.*
 import com.firstlimo.finance.ui.viewmodel.FinancialViewModel
+import com.firstlimo.finance.utils.AppPreferencesHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,19 +38,18 @@ fun DashboardScreen(
     val summary by viewModel.financialSummary.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
     val accountClosings by viewModel.accountClosings.collectAsState()
-    val availableUpdate by viewModel.availableUpdate.collectAsState()
-    val downloadProgress by viewModel.downloadProgress.collectAsState()
+    val featuresConfig by AppPreferencesHelper.configFlow.collectAsState()
+    val isDriverMode = featuresConfig.showDriverFeatures
 
     var showAddSheet by remember { mutableStateOf(false) }
-    var selectedSheetType by remember { mutableStateOf(TransactionType.COLLECTION) }
+    var selectedSheetType by remember {
+        mutableStateOf(
+            if (isDriverMode) TransactionType.COLLECTION else TransactionType.PERSONAL_DEPOSIT
+        )
+    }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var showTripCalculator by remember { mutableStateOf(false) }
     var showClosingPickerModal by remember { mutableStateOf(false) }
-
-    // فحص التحديثات بهدوء عند بدء الشاشة
-    LaunchedEffect(Unit) {
-        viewModel.checkForAppUpdates(isManualCheck = false)
-    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -64,23 +64,29 @@ fun DashboardScreen(
         ) {
             item { Spacer(modifier = Modifier.height(10.dp)) }
 
-            // 1. بطاقة صافي حساب فرست ليموزين (الحساب النهائي للشركة)
-            item {
-                BalanceCard(
-                    title = "صافي حساب فرست ليموزين",
-                    subtitle = "التحصيل − المصاريف − الكوميسيون",
-                    amount = summary.netLimoBalance,
-                    cardColor = BlueLimoNet,
-                    icon = Icons.Default.DirectionsCar,
-                    isLarge = true
-                )
+            if (isDriverMode) {
+                // 1. بطاقة صافي حساب فرست ليموزين (الحساب النهائي للشركة - للسائقين فقط)
+                item {
+                    BalanceCard(
+                        title = "صافي حساب فرست ليموزين",
+                        subtitle = "التحصيل − المصاريف − الكوميسيون",
+                        amount = summary.netLimoBalance,
+                        cardColor = BlueLimoNet,
+                        icon = Icons.Default.DirectionsCar,
+                        isLarge = true
+                    )
+                }
             }
 
-            // 2. إجمالي النقدية الشخصية (أموال السائق المستقلة)
+            // 2. إجمالي النقدية الشخصية
             item {
                 BalanceCard(
                     title = "إجمالي النقدية الشخصية",
-                    subtitle = "الكوميسيون + الإيداعات − المصاريف الشخصية",
+                    subtitle = if (isDriverMode) {
+                        "الكوميسيون + الإيداعات − المصاريف الشخصية"
+                    } else {
+                        "الإيداعات والدخل − المصاريف الشخصية"
+                    },
                     amount = summary.totalPersonalCash,
                     cardColor = AmberPersonalCash,
                     icon = Icons.Default.AccountBalanceWallet,
@@ -88,45 +94,47 @@ fun DashboardScreen(
                 )
             }
 
-            // 3. إجمالي السيولة الإجمالية (الحسابين معاً)
-            item {
-                BalanceCard(
-                    title = "إجمالي السيولة (الحسابين معاً)",
-                    subtitle = "إجمالي النقدية المتاحة حالياً",
-                    amount = summary.totalOverallLiquidity,
-                    cardColor = IndigoTotalLiquidity,
-                    icon = Icons.Default.Savings,
-                    isLarge = false
-                )
-            }
+            if (isDriverMode) {
+                // 3. إجمالي السيولة الإجمالية (الحسابين معاً)
+                item {
+                    BalanceCard(
+                        title = "إجمالي السيولة (الحسابين معاً)",
+                        subtitle = "إجمالي النقدية المتاحة حالياً",
+                        amount = summary.totalOverallLiquidity,
+                        cardColor = IndigoTotalLiquidity,
+                        icon = Icons.Default.Savings,
+                        isLarge = false
+                    )
+                }
 
-            // 4. شبكة البطاقات الثلاثة (التحصيل، المصاريف، الكوميسيون)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    BalanceMiniCard(
-                        title = "التحصيل",
-                        amount = summary.totalCollection,
-                        color = EmeraldCollection,
-                        icon = Icons.Default.ArrowDownward,
-                        modifier = Modifier.weight(1f)
-                    )
-                    BalanceMiniCard(
-                        title = "المصاريف",
-                        amount = summary.totalExpense,
-                        color = CrimsonExpense,
-                        icon = Icons.Default.ArrowUpward,
-                        modifier = Modifier.weight(1f)
-                    )
-                    BalanceMiniCard(
-                        title = "الكوميسيون",
-                        amount = summary.totalCommission,
-                        color = PurpleCommission,
-                        icon = Icons.Default.Stars,
-                        modifier = Modifier.weight(1f)
-                    )
+                // 4. شبكة البطاقات الثلاثة (التحصيل، المصاريف، الكوميسيون)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BalanceMiniCard(
+                            title = "التحصيل",
+                            amount = summary.totalCollection,
+                            color = EmeraldCollection,
+                            icon = Icons.Default.ArrowDownward,
+                            modifier = Modifier.weight(1f)
+                        )
+                        BalanceMiniCard(
+                            title = "المصاريف",
+                            amount = summary.totalExpense,
+                            color = CrimsonExpense,
+                            icon = Icons.Default.ArrowUpward,
+                            modifier = Modifier.weight(1f)
+                        )
+                        BalanceMiniCard(
+                            title = "الكوميسيون",
+                            amount = summary.totalCommission,
+                            color = PurpleCommission,
+                            icon = Icons.Default.Stars,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -141,151 +149,180 @@ fun DashboardScreen(
                 )
             }
 
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionButton(
-                        title = "+ تحصيل",
-                        color = EmeraldCollection,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        selectedSheetType = TransactionType.COLLECTION
-                        editingTransaction = null
-                        showAddSheet = true
-                    }
-                    QuickActionButton(
-                        title = "- مصروف",
-                        color = CrimsonExpense,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        selectedSheetType = TransactionType.EXPENSE
-                        editingTransaction = null
-                        showAddSheet = true
-                    }
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickActionButton(
-                        title = "+ كوميسيون",
-                        color = PurpleCommission,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        selectedSheetType = TransactionType.COMMISSION
-                        editingTransaction = null
-                        showAddSheet = true
-                    }
-                    QuickActionButton(
-                        title = "حركة نقدية",
-                        color = AmberPersonalCash,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        selectedSheetType = TransactionType.PERSONAL_DEPOSIT
-                        editingTransaction = null
-                        showAddSheet = true
-                    }
-                }
-            }
-
-            // زر مراجعة وتقفيل الحساب
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showClosingPickerModal = true },
-                    shape = RoundedCornerShape(16.dp),
-                    color = AccentGold.copy(alpha = 0.14f),
-                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.55f))
-                ) {
+            if (isDriverMode) {
+                item {
                     Row(
-                        modifier = Modifier.padding(vertical = 13.dp, horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        QuickActionButton(
+                            title = "+ تحصيل",
+                            color = EmeraldCollection,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .background(AccentGold.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FactCheck,
-                                    contentDescription = null,
-                                    tint = AccentGold,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "مراجعة وتقفيل الحساب",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = AccentGold
-                                )
-                                Text(
-                                    text = if (accountClosings.isNotEmpty()) {
-                                        val last = accountClosings.first()
-                                        "آخر تقفيلة: ${last.endDateString} • اضغط لاختيار نقطة البداية"
-                                    } else {
-                                        "اختيار نقطة البداية وحساب الصافي والتصفير اليومي"
-                                    },
-                                    fontSize = 11.sp,
-                                    color = TextSecondary
-                                )
-                            }
+                            selectedSheetType = TransactionType.COLLECTION
+                            editingTransaction = null
+                            showAddSheet = true
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
-                            tint = AccentGold,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        QuickActionButton(
+                            title = "- مصروف",
+                            color = CrimsonExpense,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedSheetType = TransactionType.EXPENSE
+                            editingTransaction = null
+                            showAddSheet = true
+                        }
                     }
                 }
-            }
 
-            // أداة تسعير المشاوير والبنزين
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showTripCalculator = true },
-                    shape = RoundedCornerShape(14.dp),
-                    color = DarkCardSurface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, DarkCardBorder)
-                ) {
+                item {
                     Row(
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .background(AccentBlue.copy(alpha = 0.2f), RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Calculate, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("حاسبة تسعير المشاوير والبنزين", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                Text("حساب فوري لتكلفة الكيلومتر والرسوم وصافي الربح", fontSize = 11.sp, color = TextSecondary)
-                            }
+                        QuickActionButton(
+                            title = "+ كوميسيون",
+                            color = PurpleCommission,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedSheetType = TransactionType.COMMISSION
+                            editingTransaction = null
+                            showAddSheet = true
                         }
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                        QuickActionButton(
+                            title = "حركة نقدية",
+                            color = AmberPersonalCash,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedSheetType = TransactionType.PERSONAL_DEPOSIT
+                            editingTransaction = null
+                            showAddSheet = true
+                        }
+                    }
+                }
+
+                // زر مراجعة وتقفيل الحساب
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showClosingPickerModal = true },
+                        shape = RoundedCornerShape(16.dp),
+                        color = AccentGold.copy(alpha = 0.14f),
+                        border = androidx.compose.foundation.BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 13.dp, horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .background(AccentGold.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FactCheck,
+                                        contentDescription = null,
+                                        tint = AccentGold,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "مراجعة وتقفيل الحساب",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AccentGold
+                                    )
+                                    Text(
+                                        text = if (accountClosings.isNotEmpty()) {
+                                            val last = accountClosings.first()
+                                            "آخر تقفيلة: ${last.endDateString} • اضغط لاختيار نقطة البداية"
+                                        } else {
+                                            "اختيار نقطة البداية وحساب الصافي والتصفير اليومي"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = null,
+                                tint = AccentGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // أداة تسعير المشاوير والبنزين
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showTripCalculator = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = DarkCardSurface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, DarkCardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(AccentBlue.copy(alpha = 0.2f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Calculate, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text("حاسبة تسعير المشاوير والبنزين", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    Text("حساب فوري لتكلفة الكيلومتر والرسوم وصافي الربح", fontSize = 11.sp, color = TextSecondary)
+                                }
+                            }
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            } else {
+                // أزرار سريعة للوضع الشخصي العام (غير السائقين)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionButton(
+                            title = "+ إيداع / دخل",
+                            color = EmeraldCollection,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedSheetType = TransactionType.PERSONAL_DEPOSIT
+                            editingTransaction = null
+                            showAddSheet = true
+                        }
+                        QuickActionButton(
+                            title = "- مصروف شخصي",
+                            color = CrimsonExpense,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedSheetType = TransactionType.PERSONAL_EXPENSE
+                            editingTransaction = null
+                            showAddSheet = true
+                        }
                     }
                 }
             }
@@ -355,6 +392,7 @@ fun DashboardScreen(
         AddTransactionSheet(
             initialType = selectedSheetType,
             editingTransaction = editingTransaction,
+            showDriverFeatures = isDriverMode,
             onDismiss = {
                 showAddSheet = false
                 editingTransaction = null
@@ -377,16 +415,6 @@ fun DashboardScreen(
                 showAddSheet = false
                 editingTransaction = null
             }
-        )
-    }
-
-    // حوار التحديث التلقائي في حال توفره
-    if (availableUpdate != null) {
-        UpdateAvailableDialog(
-            release = availableUpdate!!,
-            downloadProgress = downloadProgress,
-            onUpdateClick = { viewModel.startInAppUpdate() },
-            onDismiss = { viewModel.dismissUpdateDialog() }
         )
     }
 

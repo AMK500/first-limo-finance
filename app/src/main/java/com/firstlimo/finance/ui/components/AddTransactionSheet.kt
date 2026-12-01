@@ -53,6 +53,7 @@ import java.util.Locale
 fun AddTransactionSheet(
     initialType: TransactionType = TransactionType.COLLECTION,
     editingTransaction: FinancialTransaction? = null,
+    showDriverFeatures: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (type: TransactionType, amount: Double, notes: String, date: String, time: String, receiptPath: String?) -> Unit
 ) {
@@ -234,51 +235,80 @@ fun AddTransactionSheet(
             )
             Spacer(modifier = Modifier.height(6.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val showAllDriverTypes = showDriverFeatures || (
+                editingTransaction != null && (
+                    editingTransaction.type == TransactionType.COLLECTION ||
+                        editingTransaction.type == TransactionType.EXPENSE ||
+                        editingTransaction.type == TransactionType.COMMISSION
+                    )
+                )
+
+            if (showAllDriverTypes) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TypeChip(
+                            title = "تحصيل ليموزين",
+                            isSelected = selectedType == TransactionType.COLLECTION,
+                            color = EmeraldCollection,
+                            modifier = Modifier.weight(1f)
+                        ) { selectedType = TransactionType.COLLECTION }
+
+                        TypeChip(
+                            title = "مصروف ليموزين",
+                            isSelected = selectedType == TransactionType.EXPENSE,
+                            color = CrimsonExpense,
+                            modifier = Modifier.weight(1f)
+                        ) { selectedType = TransactionType.EXPENSE }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TypeChip(
+                            title = "كوميسيون (سائق)",
+                            isSelected = selectedType == TransactionType.COMMISSION,
+                            color = PurpleCommission,
+                            modifier = Modifier.weight(1f)
+                        ) { selectedType = TransactionType.COMMISSION }
+
+                        TypeChip(
+                            title = "إيداع نقدي شخصي",
+                            isSelected = selectedType == TransactionType.PERSONAL_DEPOSIT,
+                            color = AmberPersonalCash,
+                            modifier = Modifier.weight(1f)
+                        ) { selectedType = TransactionType.PERSONAL_DEPOSIT }
+                    }
+
+                    TypeChip(
+                        title = "مصروف نقدي شخصي",
+                        isSelected = selectedType == TransactionType.PERSONAL_EXPENSE,
+                        color = CrimsonExpense,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { selectedType = TransactionType.PERSONAL_EXPENSE }
+                }
+            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TypeChip(
-                        title = "تحصيل ليموزين",
-                        isSelected = selectedType == TransactionType.COLLECTION,
+                        title = "إيداع / دخل",
+                        isSelected = selectedType == TransactionType.PERSONAL_DEPOSIT,
                         color = EmeraldCollection,
                         modifier = Modifier.weight(1f)
-                    ) { selectedType = TransactionType.COLLECTION }
+                    ) { selectedType = TransactionType.PERSONAL_DEPOSIT }
 
                     TypeChip(
-                        title = "مصروف ليموزين",
-                        isSelected = selectedType == TransactionType.EXPENSE,
+                        title = "مصروف شخصي",
+                        isSelected = selectedType == TransactionType.PERSONAL_EXPENSE,
                         color = CrimsonExpense,
                         modifier = Modifier.weight(1f)
-                    ) { selectedType = TransactionType.EXPENSE }
+                    ) { selectedType = TransactionType.PERSONAL_EXPENSE }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TypeChip(
-                        title = "كوميسيون (سائق)",
-                        isSelected = selectedType == TransactionType.COMMISSION,
-                        color = PurpleCommission,
-                        modifier = Modifier.weight(1f)
-                    ) { selectedType = TransactionType.COMMISSION }
-
-                    TypeChip(
-                        title = "إيداع نقدي شخصي",
-                        isSelected = selectedType == TransactionType.PERSONAL_DEPOSIT,
-                        color = AmberPersonalCash,
-                        modifier = Modifier.weight(1f)
-                    ) { selectedType = TransactionType.PERSONAL_DEPOSIT }
-                }
-
-                TypeChip(
-                    title = "مصروف نقدي شخصي",
-                    isSelected = selectedType == TransactionType.PERSONAL_EXPENSE,
-                    color = CrimsonExpense,
-                    modifier = Modifier.fillMaxWidth()
-                ) { selectedType = TransactionType.PERSONAL_EXPENSE }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -437,7 +467,12 @@ fun AddTransactionSheet(
                 value = notesText,
                 onValueChange = { notesText = it },
                 label = { Text("التفاصيل أو الملاحظات (اختياري)", color = TextSecondary) },
-                placeholder = { Text("مثال: بنزين، كارتة، غسيل، رقم الرحلة...", color = TextTertiary) },
+                placeholder = {
+                    Text(
+                        text = if (showDriverFeatures) "مثال: بنزين، كارتة، غسيل، رقم الرحلة..." else "مثال: راتب، مبيعات، فواتير، مصاريف يومية...",
+                        color = TextTertiary
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 maxLines = 3,
                 colors = OutlinedTextFieldDefaults.colors(

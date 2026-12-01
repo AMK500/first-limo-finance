@@ -1,5 +1,6 @@
 package com.firstlimo.finance.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +24,8 @@ import com.firstlimo.finance.ui.components.UpdateAvailableDialog
 import com.firstlimo.finance.ui.theme.*
 import com.firstlimo.finance.ui.viewmodel.AuthViewModel
 import com.firstlimo.finance.ui.viewmodel.FinancialViewModel
+import com.firstlimo.finance.utils.AppPreferencesHelper
+import com.firstlimo.finance.utils.AppUsageMode
 import com.firstlimo.finance.utils.BiometricHelper
 import com.firstlimo.finance.utils.ExportUtils
 
@@ -45,6 +48,7 @@ fun SettingsScreen(
 
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var isBiometricActive by remember { mutableStateOf(BiometricHelper.isBiometricEnabled(context)) }
+    val featuresConfig by AppPreferencesHelper.configFlow.collectAsState()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -125,6 +129,174 @@ fun SettingsScreen(
                 }
             }
 
+            // قسم تخصيص أقسام التطبيق (وضع الاستخدام)
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = DarkCardSurface),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(AccentGold.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = AccentGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "تخصيص أقسام التطبيق",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "اختر طريقة استخدامك للبرنامج (بياناتك لا تُحذف أبداً)",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = DarkCardBorder)
+
+                        // أنماط جاهزة بضغطة واحدة
+                        Text(
+                            text = "أوضاع استخدام سريعة:",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextSecondary
+                        )
+
+                        val quickModes = listOf(
+                            AppUsageMode.DRIVER_FULL,
+                            AppUsageMode.PERSONAL_GENERAL,
+                            AppUsageMode.DEBTS_ONLY
+                        )
+                        quickModes.forEach { mode ->
+                            val isSelected = featuresConfig.usageMode == mode
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        AppPreferencesHelper.applyUsageMode(context, mode)
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) AccentBlue.copy(alpha = 0.14f) else DarkBackground.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) AccentBlue else DarkCardBorder
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { AppPreferencesHelper.applyUsageMode(context, mode) },
+                                        colors = RadioButtonDefaults.colors(
+                                            selectedColor = AccentBlue,
+                                            unselectedColor = TextTertiary
+                                        ),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mode.titleArabic,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) AccentBlue else TextPrimary
+                                        )
+                                        Text(
+                                            text = mode.description,
+                                            fontSize = 11.sp,
+                                            color = TextSecondary,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = DarkCardBorder)
+
+                        // تحكم يدوي اختياري لكل قسم
+                        Text(
+                            text = "تحكم يدوي بالأقسام:",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextSecondary
+                        )
+
+                        FeatureToggleRow(
+                            title = "تفعيل دفتر النقدية",
+                            subtitle = "إظهار أو إغلاق تبويب دفتر النقدية بالكامل",
+                            icon = Icons.Default.AccountBalanceWallet,
+                            iconColor = AccentGold,
+                            checked = featuresConfig.showCashLedger,
+                            onCheckedChange = { checked ->
+                                val ok = AppPreferencesHelper.setShowCashLedger(context, checked)
+                                if (!ok) {
+                                    Toast.makeText(
+                                        context,
+                                        "يجب بقاء دفتر واحد على الأقل مفعلاً",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+
+                        if (featuresConfig.showCashLedger) {
+                            FeatureToggleRow(
+                                title = "إظهار أدوات السائقين (فرست ليموزين)",
+                                subtitle = "حساب الشركة، الكوميسيون، التقفيل، وحاسبة البنزين",
+                                icon = Icons.Default.DirectionsCar,
+                                iconColor = BlueLimoNet,
+                                checked = featuresConfig.showDriverFeatures,
+                                onCheckedChange = { checked ->
+                                    AppPreferencesHelper.setShowDriverFeatures(context, checked)
+                                }
+                            )
+                        }
+
+                        FeatureToggleRow(
+                            title = "تفعيل دفتر الديون",
+                            subtitle = "إظهار أو إغلاق تبويب دفتر الديون والعملاء",
+                            icon = Icons.Default.MenuBook,
+                            iconColor = AccentBlue,
+                            checked = featuresConfig.showDebtsLedger,
+                            onCheckedChange = { checked ->
+                                val ok = AppPreferencesHelper.setShowDebtsLedger(context, checked)
+                                if (!ok) {
+                                    Toast.makeText(
+                                        context,
+                                        "يجب بقاء دفتر واحد على الأقل مفعلاً",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
             // قائمة الإعدادات
             item {
                 Card(
@@ -137,7 +309,11 @@ fun SettingsScreen(
                         // الرسوم البيانية والإحصائيات
                         SettingsRow(
                             title = "الرسوم البيانية والإحصائيات",
-                            subtitle = "تحليل مرئي للإيرادات، أوجه الصرف، والكوميسيون",
+                            subtitle = if (featuresConfig.showDriverFeatures) {
+                                "تحليل مرئي للإيرادات، أوجه الصرف، والكوميسيون"
+                            } else {
+                                "تحليل مرئي للدخل وأوجه الصرف"
+                            },
                             icon = Icons.Default.Analytics,
                             iconColor = AccentGold
                         ) {
@@ -341,6 +517,59 @@ fun SettingsRow(
             imageVector = Icons.Default.ChevronLeft,
             contentDescription = null,
             tint = TextSecondary.copy(alpha = 0.4f)
+        )
+    }
+}
+
+@Composable
+private fun FeatureToggleRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    iconColor: Color,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(iconColor.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = TextSecondary
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = DarkBackground,
+                checkedTrackColor = iconColor
+            )
         )
     }
 }

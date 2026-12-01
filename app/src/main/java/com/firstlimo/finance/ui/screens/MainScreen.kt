@@ -16,10 +16,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.firstlimo.finance.data.local.CustomerEntity
+import com.firstlimo.finance.ui.components.UpdateAvailableDialog
 import com.firstlimo.finance.ui.theme.*
 import com.firstlimo.finance.ui.viewmodel.AuthViewModel
 import com.firstlimo.finance.ui.viewmodel.DebtsViewModel
 import com.firstlimo.finance.ui.viewmodel.FinancialViewModel
+import com.firstlimo.finance.utils.AppPreferencesHelper
 
 enum class MainTab(val title: String) {
     DEBTS("دفتر الديون"),
@@ -38,7 +40,33 @@ fun MainScreen(
     onNavigateToAnalytics: () -> Unit,
     onLoggedOut: () -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf(MainTab.CASH) }
+    val featuresConfig by AppPreferencesHelper.configFlow.collectAsState()
+    val availableUpdate by financialViewModel.availableUpdate.collectAsState()
+    val downloadProgress by financialViewModel.downloadProgress.collectAsState()
+
+    var selectedTab by remember {
+        mutableStateOf(
+            when {
+                featuresConfig.showCashLedger -> MainTab.CASH
+                featuresConfig.showDebtsLedger -> MainTab.DEBTS
+                else -> MainTab.MORE
+            }
+        )
+    }
+
+    // تصحيح التبويب المفتوح تلقائياً إذا قام المستخدم بإغلاق القسم الحالي من الإعدادات
+    LaunchedEffect(featuresConfig.showCashLedger, featuresConfig.showDebtsLedger) {
+        if (selectedTab == MainTab.CASH && !featuresConfig.showCashLedger) {
+            selectedTab = if (featuresConfig.showDebtsLedger) MainTab.DEBTS else MainTab.MORE
+        } else if (selectedTab == MainTab.DEBTS && !featuresConfig.showDebtsLedger) {
+            selectedTab = if (featuresConfig.showCashLedger) MainTab.CASH else MainTab.MORE
+        }
+    }
+
+    // فحص التحديثات بهدوء عند بدء التطبيق أياً كان الوضع المختار
+    LaunchedEffect(Unit) {
+        financialViewModel.checkForAppUpdates(isManualCheck = false)
+    }
 
     Scaffold(
         bottomBar = {
@@ -46,59 +74,63 @@ fun MainScreen(
                 containerColor = DarkSurface,
                 tonalElevation = 8.dp
             ) {
-                // تبويب دفتر الديون
-                NavigationBarItem(
-                    selected = selectedTab == MainTab.DEBTS,
-                    onClick = { selectedTab = MainTab.DEBTS },
-                    icon = {
-                        Icon(
-                            imageVector = if (selectedTab == MainTab.DEBTS) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
-                            contentDescription = "دفتر الديون"
+                // تبويب دفتر الديون (اختياري حسب التخصيص)
+                if (featuresConfig.showDebtsLedger) {
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.DEBTS,
+                        onClick = { selectedTab = MainTab.DEBTS },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == MainTab.DEBTS) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                                contentDescription = "دفتر الديون"
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "دفتر الديون",
+                                fontWeight = if (selectedTab == MainTab.DEBTS) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AccentBlue,
+                            selectedTextColor = AccentBlue,
+                            indicatorColor = AccentBlue.copy(alpha = 0.15f),
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
                         )
-                    },
-                    label = {
-                        Text(
-                            text = "دفتر الديون",
-                            fontWeight = if (selectedTab == MainTab.DEBTS) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 12.sp
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = AccentBlue,
-                        selectedTextColor = AccentBlue,
-                        indicatorColor = AccentBlue.copy(alpha = 0.15f),
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
                     )
-                )
+                }
 
-                // تبويب دفتر النقدية (المالية)
-                NavigationBarItem(
-                    selected = selectedTab == MainTab.CASH,
-                    onClick = { selectedTab = MainTab.CASH },
-                    icon = {
-                        Icon(
-                            imageVector = if (selectedTab == MainTab.CASH) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet,
-                            contentDescription = "دفتر النقدية"
+                // تبويب دفتر النقدية (اختياري حسب التخصيص)
+                if (featuresConfig.showCashLedger) {
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.CASH,
+                        onClick = { selectedTab = MainTab.CASH },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == MainTab.CASH) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet,
+                                contentDescription = "دفتر النقدية"
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "دفتر النقدية",
+                                fontWeight = if (selectedTab == MainTab.CASH) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AccentGold,
+                            selectedTextColor = AccentGold,
+                            indicatorColor = AccentGold.copy(alpha = 0.15f),
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
                         )
-                    },
-                    label = {
-                        Text(
-                            text = "دفتر النقدية",
-                            fontWeight = if (selectedTab == MainTab.CASH) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 12.sp
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = AccentGold,
-                        selectedTextColor = AccentGold,
-                        indicatorColor = AccentGold.copy(alpha = 0.15f),
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
                     )
-                )
+                }
 
-                // تبويب المزيد (الإعدادات)
+                // تبويب المزيد (الإعدادات) - يظل متاحاً دائماً
                 NavigationBarItem(
                     selected = selectedTab == MainTab.MORE,
                     onClick = { selectedTab = MainTab.MORE },
@@ -152,12 +184,28 @@ fun MainScreen(
                     SettingsScreen(
                         financialViewModel = financialViewModel,
                         authViewModel = authViewModel,
-                        onBack = { selectedTab = MainTab.CASH },
+                        onBack = {
+                            selectedTab = when {
+                                featuresConfig.showCashLedger -> MainTab.CASH
+                                featuresConfig.showDebtsLedger -> MainTab.DEBTS
+                                else -> MainTab.MORE
+                            }
+                        },
                         onNavigateToAnalytics = onNavigateToAnalytics,
                         onLoggedOut = onLoggedOut
                     )
                 }
             }
         }
+    }
+
+    // حوار التحديث التلقائي متاح في جميع الأوضاع حتى مع إغلاق دفتر النقدية
+    if (availableUpdate != null && selectedTab != MainTab.MORE) {
+        UpdateAvailableDialog(
+            release = availableUpdate!!,
+            downloadProgress = downloadProgress,
+            onUpdateClick = { financialViewModel.startInAppUpdate() },
+            onDismiss = { financialViewModel.dismissUpdateDialog() }
+        )
     }
 }
