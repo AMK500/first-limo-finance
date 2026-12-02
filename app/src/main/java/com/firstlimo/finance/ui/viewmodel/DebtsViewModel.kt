@@ -9,6 +9,7 @@ import com.firstlimo.finance.data.local.DebtTransactionEntity
 import com.firstlimo.finance.data.model.CustomerWithBalance
 import com.firstlimo.finance.data.model.DebtsSummary
 import com.firstlimo.finance.data.repository.DebtsRepository
+import com.firstlimo.finance.utils.AppPreferencesHelper
 import com.firstlimo.finance.utils.BackupManager
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -27,12 +28,24 @@ class DebtsViewModel(application: Application) : AndroidViewModel(application) {
 
     val searchQuery = MutableStateFlow("")
 
-    // قائمة العملاء مع أرصدتهم مع دعم البحث الفوري
-    val customersWithBalance: StateFlow<List<CustomerWithBalance>> = combine(
+    // كافة العملاء النشطين مفلترين حسب وضع الاستخدام (إخفاء حساب فرست ليموزين لغير السائقين)
+    private val visibleCustomersFlow: StateFlow<List<CustomerWithBalance>> = combine(
         _currentUserId.flatMapLatest { userId ->
             if (userId.isEmpty()) flowOf(emptyList())
             else debtsRepository.getCustomersWithBalance(userId)
         },
+        AppPreferencesHelper.configFlow
+    ) { list, config ->
+        if (config.showDriverFeatures) {
+            list
+        } else {
+            list.filter { !it.customer.isSystem }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // قائمة العملاء مع أرصدتهم مع دعم البحث الفوري
+    val customersWithBalance: StateFlow<List<CustomerWithBalance>> = combine(
+        visibleCustomersFlow,
         searchQuery
     ) { list, query ->
         val cleanQuery = query.trim().lowercase()
@@ -47,11 +60,10 @@ class DebtsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // الملخص الإجمالي للديون
-    val debtsSummary: StateFlow<DebtsSummary> = _currentUserId
-        .flatMapLatest { userId ->
-            if (userId.isEmpty()) flowOf(DebtsSummary())
-            else debtsRepository.getDebtsSummary(userId)
+    // الملخص الإجمالي للديون محسوباً بدقة من صافي أرصدة العملاء الظاهرين فقط
+    val debtsSummary: StateFlow<DebtsSummary> = visibleCustomersFlow
+        .map { visibleList ->
+            debtsRepository.calculateSummaryFromCustomers(visibleList)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DebtsSummary())
 

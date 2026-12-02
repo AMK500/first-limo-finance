@@ -72,19 +72,30 @@ class DebtsRepository(
     }
 
     /**
-     * جلب الملخص الإجمالي للديون
+     * جلب الملخص الإجمالي للديون بناءً على صافي رصيد كل عميل نشط
      */
     fun getDebtsSummary(userId: String): Flow<DebtsSummary> {
-        return customerDao.getAllDebtTransactions(userId).combine(customerDao.getCustomers(userId)) { transactions, customers ->
-            val totalTook = transactions.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
-            val totalGave = transactions.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
-            DebtsSummary(
-                totalTookAll = totalTook,
-                totalGaveAll = totalGave,
-                netBalanceAll = totalTook - totalGave,
-                customersCount = customers.size
-            )
+        return getCustomersWithBalance(userId).combine(kotlinx.coroutines.flow.flowOf(Unit)) { list, _ ->
+            calculateSummaryFromCustomers(list)
         }
+    }
+
+    fun calculateSummaryFromCustomers(customers: List<CustomerWithBalance>): DebtsSummary {
+        var totalTook = 0.0
+        var totalGave = 0.0
+        for (item in customers) {
+            if (item.netBalance > 0) {
+                totalTook += item.netBalance
+            } else if (item.netBalance < 0) {
+                totalGave += kotlin.math.abs(item.netBalance)
+            }
+        }
+        return DebtsSummary(
+            totalTookAll = totalTook,
+            totalGaveAll = totalGave,
+            netBalanceAll = totalTook - totalGave,
+            customersCount = customers.size
+        )
     }
 
     /**
@@ -126,11 +137,28 @@ class DebtsRepository(
      */
     suspend fun deleteCustomer(customerId: String, userId: String = "") {
         val now = System.currentTimeMillis()
+        val existingTxs = customerDao.getDebtTransactionsForCustomerList(customerId)
+
         customerDao.softDeleteCustomer(customerId, now)
         customerDao.softDeleteDebtTransactionsForCustomer(customerId, now)
+
+        // حذف المعاملات المالية المربوطة إن وجدت
+        for (tx in existingTxs) {
+            if (!tx.linkedFinancialTransactionId.isNullOrBlank()) {
+                transactionDao.softDeleteTransaction(tx.linkedFinancialTransactionId, now)
+            }
+        }
+
         if (userId.isNotBlank()) {
             try {
-                syncService.uploadCustomer(userId, CustomerEntity(id = customerId, userId = userId, name = "", isDeleted = true, updatedAt = now))
+                syncService.uploadCustomer(
+                    userId,
+                    CustomerEntity(id = customerId, userId = userId, name = "", isDeleted = true, updatedAt = now)
+                )
+                if (existingTxs.isNotEmpty()) {
+                    val deletedTxs = existingTxs.map { it.copy(isDeleted = true, updatedAt = now) }
+                    syncService.uploadBatchDebtTransactions(userId, deletedTxs)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             }

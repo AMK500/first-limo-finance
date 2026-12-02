@@ -38,6 +38,9 @@ interface CustomerDao {
     @Query("SELECT * FROM debt_transactions WHERE customerId = :customerId AND isDeleted = 0 ORDER BY createdAt DESC")
     fun getDebtTransactionsForCustomer(customerId: String): Flow<List<DebtTransactionEntity>>
 
+    @Query("SELECT * FROM debt_transactions WHERE customerId = :customerId AND isDeleted = 0")
+    suspend fun getDebtTransactionsForCustomerList(customerId: String): List<DebtTransactionEntity>
+
     @Query("SELECT * FROM debt_transactions WHERE userId = :userId AND isDeleted = 0 ORDER BY createdAt DESC")
     fun getAllDebtTransactions(userId: String): Flow<List<DebtTransactionEntity>>
 
