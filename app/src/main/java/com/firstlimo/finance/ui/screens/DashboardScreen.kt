@@ -38,6 +38,8 @@ fun DashboardScreen(
     val summary by viewModel.financialSummary.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
     val accountClosings by viewModel.accountClosings.collectAsState()
+    val cashCarryOver by viewModel.cashCarryOver.collectAsState()
+    val lastUndo by viewModel.lastUndoSnapshot.collectAsState()
     val featuresConfig by AppPreferencesHelper.configFlow.collectAsState()
     val isDriverMode = featuresConfig.showDriverFeatures
 
@@ -48,8 +50,8 @@ fun DashboardScreen(
         )
     }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
-    var showTripCalculator by remember { mutableStateOf(false) }
     var showClosingPickerModal by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -263,41 +265,6 @@ fun DashboardScreen(
                         }
                     }
                 }
-
-                // أداة تسعير المشاوير والبنزين
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showTripCalculator = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = DarkCardSurface,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, DarkCardBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .background(AccentBlue.copy(alpha = 0.2f), RoundedCornerShape(10.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.Calculate, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(20.dp))
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text("حاسبة تسعير المشاوير والبنزين", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                    Text("حساب فوري لتكلفة الكيلومتر والرسوم وصافي الربح", fontSize = 11.sp, color = TextSecondary)
-                                }
-                            }
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
             } else {
                 // أزرار سريعة للوضع الشخصي العام (غير السائقين)
                 item {
@@ -342,12 +309,36 @@ fun DashboardScreen(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
-                    Text(
-                        text = "عرض الكل (${transactions.size})",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AccentBlue,
-                        modifier = Modifier.clickable { onNavigateToHistory() }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showClearHistoryDialog = true },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "حذف السجل أو تصفير الناتج",
+                                tint = CrimsonExpense,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "عرض الكل (${transactions.size})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AccentBlue,
+                            modifier = Modifier.clickable { onNavigateToHistory() }
+                        )
+                    }
+                }
+            }
+
+            if (lastUndo != null) {
+                item {
+                    UndoDeleteBanner(
+                        description = lastUndo!!.description,
+                        onUndo = { viewModel.undoLastDelete() },
+                        onDismiss = { viewModel.dismissUndoBanner() }
                     )
                 }
             }
@@ -418,10 +409,18 @@ fun DashboardScreen(
         )
     }
 
-    // حاسبة تسعير المشاوير
-    if (showTripCalculator) {
-        TripPriceCalculatorDialog(
-            onDismiss = { showTripCalculator = false }
+    // نافذة خيارات علامة السلة لدفتر النقدية
+    if (showClearHistoryDialog) {
+        ClearHistoryOptionsDialog(
+            title = "خيارات حذف سجل النقدية",
+            hasTransactions = transactions.isNotEmpty(),
+            hasCarriedOverBalance = cashCarryOver?.hasNonZeroValues() == true,
+            canUndoLastDelete = lastUndo != null,
+            undoDescription = lastUndo?.description,
+            onDismiss = { showClearHistoryDialog = false },
+            onClearHistoryKeepNet = { viewModel.clearCashHistory(keepNetTotals = true) },
+            onClearAllAndResetNet = { viewModel.clearCashHistory(keepNetTotals = false) },
+            onUndoLastDelete = { viewModel.undoLastDelete() }
         )
     }
 

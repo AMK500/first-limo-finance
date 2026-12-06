@@ -40,6 +40,15 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE userId = :userId AND isDeleted = 0")
     suspend fun getTransactionsListForUser(userId: String): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: String): TransactionEntity?
+
+    @Query("UPDATE transactions SET isDeleted = 0, updatedAt = :updatedAt, isSynced = 0 WHERE id = :id")
+    suspend fun restoreSoftDeletedTransaction(id: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE transactions SET isDeleted = 1, updatedAt = :updatedAt, isSynced = 0 WHERE userId = :userId AND isDeleted = 0")
+    suspend fun softDeleteAllForUser(userId: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query(
         "SELECT * FROM transactions WHERE userId = :userId AND isDeleted = 0 AND isSettled = 0 " +
             "AND type IN ('COLLECTION', 'EXPENSE', 'COMMISSION') AND timestamp <= :endTimestamp"

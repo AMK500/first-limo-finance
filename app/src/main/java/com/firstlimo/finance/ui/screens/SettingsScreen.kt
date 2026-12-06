@@ -266,7 +266,7 @@ fun SettingsScreen(
                         if (featuresConfig.showCashLedger) {
                             FeatureToggleRow(
                                 title = "إظهار أدوات السائقين (فرست ليموزين)",
-                                subtitle = "حساب الشركة، الكوميسيون، التقفيل، وحاسبة البنزين",
+                                subtitle = "حساب الشركة، الكوميسيون، وتقفيل الحساب",
                                 icon = Icons.Default.DirectionsCar,
                                 iconColor = BlueLimoNet,
                                 checked = featuresConfig.showDriverFeatures,

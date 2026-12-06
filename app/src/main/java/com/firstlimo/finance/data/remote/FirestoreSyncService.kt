@@ -1,6 +1,8 @@
 package com.firstlimo.finance.data.remote
 
 import com.firstlimo.finance.data.local.AccountClosingEntity
+import com.firstlimo.finance.data.local.CashCarryOverEntity
+import com.firstlimo.finance.data.local.CustomerCategory
 import com.firstlimo.finance.data.local.CustomerEntity
 import com.firstlimo.finance.data.local.DebtTransactionEntity
 import com.firstlimo.finance.data.model.FinancialTransaction
@@ -130,6 +132,8 @@ class FirestoreSyncService(
                             notes = data["notes"] as? String,
                             isSystem = (data["isSystem"] as? Boolean) ?: false,
                             isPinned = (data["isPinned"] as? Boolean) ?: false,
+                            category = data["category"] as? String ?: CustomerCategory.CUSTOMER,
+                            carriedOverBalance = (data["carriedOverBalance"] as? Number)?.toDouble() ?: 0.0,
                             createdAt = (data["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                             updatedAt = (data["updatedAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                             isDeleted = (data["isDeleted"] as? Boolean) ?: false
@@ -165,6 +169,8 @@ class FirestoreSyncService(
                         notes = data["notes"] as? String,
                         isSystem = (data["isSystem"] as? Boolean) ?: false,
                         isPinned = (data["isPinned"] as? Boolean) ?: false,
+                        category = data["category"] as? String ?: CustomerCategory.CUSTOMER,
+                        carriedOverBalance = (data["carriedOverBalance"] as? Number)?.toDouble() ?: 0.0,
                         createdAt = (data["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                         updatedAt = (data["updatedAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                         isDeleted = (data["isDeleted"] as? Boolean) ?: false
@@ -188,6 +194,8 @@ class FirestoreSyncService(
             "notes" to customer.notes,
             "isSystem" to customer.isSystem,
             "isPinned" to customer.isPinned,
+            "category" to customer.category,
+            "carriedOverBalance" to customer.carriedOverBalance,
             "createdAt" to customer.createdAt,
             "updatedAt" to customer.updatedAt,
             "isDeleted" to customer.isDeleted
@@ -215,6 +223,8 @@ class FirestoreSyncService(
                 "notes" to c.notes,
                 "isSystem" to c.isSystem,
                 "isPinned" to c.isPinned,
+                "category" to c.category,
+                "carriedOverBalance" to c.carriedOverBalance,
                 "createdAt" to c.createdAt,
                 "updatedAt" to c.updatedAt,
                 "isDeleted" to c.isDeleted
@@ -435,5 +445,35 @@ class FirestoreSyncService(
             batch.set(ref.document(c.id), c.toMap(), SetOptions.merge())
         }
         batch.commit().await()
+    }
+
+    // ==========================================
+    // 5. الأرصدة المرحّلة لدفتر النقدية (Cash Carry-Over)
+    // ==========================================
+
+    suspend fun uploadCashCarryOver(userId: String, carryOver: CashCarryOverEntity) {
+        if (userId.isBlank()) return
+        firestore.collection("users")
+            .document(userId)
+            .collection("cash_carry_over")
+            .document("default")
+            .set(carryOver.toMap(), SetOptions.merge())
+            .await()
+    }
+
+    suspend fun fetchCashCarryOver(userId: String): CashCarryOverEntity? {
+        if (userId.isBlank()) return null
+        return try {
+            val doc = firestore.collection("users")
+                .document(userId)
+                .collection("cash_carry_over")
+                .document("default")
+                .get()
+                .await()
+            doc.data?.let { CashCarryOverEntity.fromMap(userId, it) }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
     }
 }

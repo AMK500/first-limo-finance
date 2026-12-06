@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -24,7 +25,9 @@ import androidx.compose.ui.unit.sp
 import com.firstlimo.finance.data.model.FinancialTransaction
 import com.firstlimo.finance.data.model.TransactionType
 import com.firstlimo.finance.ui.components.AddTransactionSheet
+import com.firstlimo.finance.ui.components.ClearHistoryOptionsDialog
 import com.firstlimo.finance.ui.components.TransactionItem
+import com.firstlimo.finance.ui.components.UndoDeleteBanner
 import com.firstlimo.finance.ui.theme.*
 import com.firstlimo.finance.ui.viewmodel.FinancialViewModel
 import com.firstlimo.finance.utils.ExportUtils
@@ -38,10 +41,13 @@ fun TransactionsHistoryScreen(
     val context = LocalContext.current
     val transactions by viewModel.transactions.collectAsState()
     val summary by viewModel.financialSummary.collectAsState()
+    val cashCarryOver by viewModel.cashCarryOver.collectAsState()
+    val lastUndo by viewModel.lastUndoSnapshot.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilterType by remember { mutableStateOf<TransactionType?>(null) }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
 
     // تصفية العمليات حسب البحث والنوع
     val filteredTransactions = remember(transactions, searchQuery, selectedFilterType) {
@@ -76,6 +82,13 @@ fun TransactionsHistoryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showClearHistoryDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = "حذف السجل أو تصفير الناتج",
+                            tint = CrimsonExpense
+                        )
+                    }
                     IconButton(
                         onClick = {
                             val file = ExportUtils.exportToCsv(context, filteredTransactions, summary)
@@ -205,6 +218,16 @@ fun TransactionsHistoryScreen(
                 )
             }
 
+            // بانر التراجع عن آخر حذف
+            if (lastUndo != null) {
+                UndoDeleteBanner(
+                    description = lastUndo!!.description,
+                    onUndo = { viewModel.undoLastDelete() },
+                    onDismiss = { viewModel.dismissUndoBanner() },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
             // قائمة السجل
             if (filteredTransactions.isEmpty()) {
                 Box(
@@ -236,6 +259,20 @@ fun TransactionsHistoryScreen(
                 }
             }
         }
+    }
+
+    if (showClearHistoryDialog) {
+        ClearHistoryOptionsDialog(
+            title = "خيارات حذف سجل العمليات",
+            hasTransactions = transactions.isNotEmpty(),
+            hasCarriedOverBalance = cashCarryOver?.hasNonZeroValues() == true,
+            canUndoLastDelete = lastUndo != null,
+            undoDescription = lastUndo?.description,
+            onDismiss = { showClearHistoryDialog = false },
+            onClearHistoryKeepNet = { viewModel.clearCashHistory(keepNetTotals = true) },
+            onClearAllAndResetNet = { viewModel.clearCashHistory(keepNetTotals = false) },
+            onUndoLastDelete = { viewModel.undoLastDelete() }
+        )
     }
 
     if (editingTransaction != null) {

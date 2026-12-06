@@ -12,15 +12,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TransactionEntity::class,
         CustomerEntity::class,
         DebtTransactionEntity::class,
-        AccountClosingEntity::class
+        AccountClosingEntity::class,
+        CashCarryOverEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun customerDao(): CustomerDao
     abstract fun accountClosingDao(): AccountClosingDao
+    abstract fun cashCarryOverDao(): CashCarryOverDao
 
     companion object {
         @Volatile
@@ -110,6 +112,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `customers` ADD COLUMN `category` TEXT NOT NULL DEFAULT 'CUSTOMER'")
+                database.execSQL("ALTER TABLE `customers` ADD COLUMN `carriedOverBalance` REAL NOT NULL DEFAULT 0.0")
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cash_carry_over` (
+                        `userId` TEXT NOT NULL PRIMARY KEY,
+                        `collectionOffset` REAL NOT NULL,
+                        `expenseOffset` REAL NOT NULL,
+                        `commissionOffset` REAL NOT NULL,
+                        `personalDepositOffset` REAL NOT NULL,
+                        `personalExpenseOffset` REAL NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -117,7 +139,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "first_limo_finance.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

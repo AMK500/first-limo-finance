@@ -3,6 +3,8 @@ package com.firstlimo.finance.data.repository
 import android.content.Context
 import com.firstlimo.finance.data.local.AccountClosingDao
 import com.firstlimo.finance.data.local.AccountClosingEntity
+import com.firstlimo.finance.data.local.CashCarryOverDao
+import com.firstlimo.finance.data.local.CashCarryOverEntity
 import com.firstlimo.finance.data.local.CustomerDao
 import com.firstlimo.finance.data.local.DebtTransactionEntity
 import com.firstlimo.finance.data.local.DebtType
@@ -14,7 +16,9 @@ import com.firstlimo.finance.data.model.TransactionType
 import com.firstlimo.finance.data.remote.FirestoreSyncService
 import com.firstlimo.finance.utils.BackupManager
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
@@ -23,7 +27,8 @@ class FinancialRepository(
     private val firestoreSyncService: FirestoreSyncService,
     private val context: Context? = null,
     private val customerDao: CustomerDao? = null,
-    private val accountClosingDao: AccountClosingDao? = null
+    private val accountClosingDao: AccountClosingDao? = null,
+    private val cashCarryOverDao: CashCarryOverDao? = null
 ) {
 
     /**
@@ -35,12 +40,19 @@ class FinancialRepository(
         }
     }
 
+    fun getCashCarryOver(userId: String): Flow<CashCarryOverEntity?> {
+        return cashCarryOverDao?.getCarryOverFlow(userId) ?: flowOf(null)
+    }
+
     /**
-     * جلب الملخص المالي المحسوب لحظياً
+     * جلب الملخص المالي المحسوب لحظياً شاملاً الأرصدة المرحّلة
      */
     fun getFinancialSummary(userId: String): Flow<FinancialSummary> {
-        return getTransactions(userId).map { transactions ->
-            FinancialSummary.calculate(transactions)
+        return combine(
+            getTransactions(userId),
+            getCashCarryOver(userId)
+        ) { transactions, carryOver ->
+            FinancialSummary.calculate(transactions, carryOver)
         }
     }
 
@@ -52,13 +64,31 @@ class FinancialRepository(
         val entity = TransactionEntity.fromDomain(transaction.copy(isSynced = false))
         transactionDao.insertTransaction(entity)
 
-        // الربط التلقائي بدفتر ديون فرست ليموزين
-        if (customerDao != null && (transaction.type == TransactionType.COLLECTION || transaction.type == TransactionType.EXPENSE)) {
+        // الربط التلقائي بدفتر ديون فرست ليموزين (التحصيل والمصاريف والكوميسيون)
+        if (customerDao != null && (
+                transaction.type == TransactionType.COLLECTION ||
+                    transaction.type == TransactionType.EXPENSE ||
+                    transaction.type == TransactionType.COMMISSION
+                )
+        ) {
             try {
                 val sysCustomer = customerDao.getSystemCustomer(transaction.userId)
                 if (sysCustomer != null) {
                     val existingDebt = customerDao.getDebtTransactionByLinkedId(transaction.id)
-                    val debtType = if (transaction.type == TransactionType.COLLECTION) DebtType.TOOK.name else DebtType.GAVE.name
+                    val debtType = if (transaction.type == TransactionType.COLLECTION) {
+                        DebtType.TOOK.name
+                    } else {
+                        DebtType.GAVE.name // المصاريف والكوميسيون تخصم من حساب فرست ليموزين
+                    }
+                    val debtNotes = if (transaction.type == TransactionType.COMMISSION) {
+                        when {
+                            transaction.notes.isBlank() -> "كوميسيون"
+                            transaction.notes.startsWith("كوميسيون") -> transaction.notes
+                            else -> "كوميسيون: ${transaction.notes}"
+                        }
+                    } else {
+                        transaction.notes
+                    }
                     val debtEntity = DebtTransactionEntity(
                         id = existingDebt?.id ?: UUID.randomUUID().toString(),
                         userId = transaction.userId,
@@ -67,13 +97,19 @@ class FinancialRepository(
                         amount = transaction.amount,
                         dateString = transaction.dateString,
                         timeString = transaction.timeString,
-                        notes = transaction.notes,
+                        notes = debtNotes,
                         receiptImagePath = transaction.receiptImagePath,
                         linkedFinancialTransactionId = transaction.id,
                         createdAt = transaction.createdAt,
-                        updatedAt = System.currentTimeMillis()
+                        updatedAt = System.currentTimeMillis(),
+                        isDeleted = false
                     )
                     customerDao.insertDebtTransaction(debtEntity)
+                    try {
+                        firestoreSyncService.uploadDebtTransaction(transaction.userId, debtEntity)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -149,6 +185,23 @@ class FinancialRepository(
             updatedAt = now
         )
 
+        // تصفير أي أرصدة مرحلة خاصة بفرست ليموزين ضمن نفس التقفيلة
+        val currentCarry = cashCarryOverDao?.getCarryOver(closing.userId)
+        if (currentCarry != null && currentCarry.hasNonZeroLimoValues()) {
+            val clearedLimoCarry = currentCarry.copy(
+                collectionOffset = 0.0,
+                expenseOffset = 0.0,
+                commissionOffset = 0.0,
+                updatedAt = now
+            )
+            cashCarryOverDao?.upsertCarryOver(clearedLimoCarry)
+            try {
+                firestoreSyncService.uploadCashCarryOver(closing.userId, clearedLimoCarry)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
         // 3. حفظ نسخة احتياطية فورية على الهاتف
         autoSaveWithClosings(closing.userId)
 
@@ -222,6 +275,84 @@ class FinancialRepository(
             if (remoteClosings.isNotEmpty()) {
                 accountClosingDao?.insertAll(remoteClosings)
             }
+            val remoteCarry = firestoreSyncService.fetchCashCarryOver(userId)
+            if (remoteCarry != null) {
+                cashCarryOverDao?.upsertCarryOver(remoteCarry)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /**
+     * حذف سجل المعاملات في دفتر النقدية مع الإبقاء على الناتج النهائي أو تصفيره بالكامل
+     */
+    suspend fun clearCashHistory(
+        userId: String,
+        transactionsToClear: List<FinancialTransaction>,
+        newCarryOver: CashCarryOverEntity
+    ) {
+        val now = System.currentTimeMillis()
+        transactionDao.softDeleteAllForUser(userId, now)
+        for (tx in transactionsToClear) {
+            customerDao?.softDeleteByLinkedId(tx.id, now)
+        }
+        cashCarryOverDao?.upsertCarryOver(newCarryOver.copy(updatedAt = now))
+
+        autoSaveWithClosings(userId)
+
+        try {
+            firestoreSyncService.uploadCashCarryOver(userId, newCarryOver.copy(updatedAt = now))
+            if (transactionsToClear.isNotEmpty()) {
+                val deletedList = transactionsToClear.map { it.copy(isDeleted = true, updatedAt = now) }
+                firestoreSyncService.uploadBatchTransactions(userId, deletedList)
+                for (tx in deletedList) {
+                    transactionDao.markAsSynced(tx.id)
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /**
+     * التراجع عن آخر حذف في دفتر النقدية
+     */
+    suspend fun restoreCashAfterUndo(
+        userId: String,
+        previousCarryOver: CashCarryOverEntity,
+        deletedTransactions: List<FinancialTransaction>
+    ) {
+        val now = System.currentTimeMillis()
+        cashCarryOverDao?.upsertCarryOver(previousCarryOver.copy(updatedAt = now))
+
+        val restoredList = deletedTransactions.map { it.copy(isDeleted = false, updatedAt = now, isSynced = false) }
+        if (restoredList.isNotEmpty()) {
+            transactionDao.insertAll(restoredList.map { TransactionEntity.fromDomain(it) })
+            for (tx in restoredList) {
+                val linkedDebt = customerDao?.getDebtTransactionByLinkedId(tx.id)
+                if (linkedDebt == null && (
+                        tx.type == TransactionType.COLLECTION ||
+                            tx.type == TransactionType.EXPENSE ||
+                            tx.type == TransactionType.COMMISSION
+                        )
+                ) {
+                    // التأكد من عدم ضياع الربط مع فرست ليموزين عند الاسترجاع
+                    saveTransaction(tx)
+                }
+            }
+        }
+
+        autoSaveWithClosings(userId)
+
+        try {
+            firestoreSyncService.uploadCashCarryOver(userId, previousCarryOver.copy(updatedAt = now))
+            if (restoredList.isNotEmpty()) {
+                firestoreSyncService.uploadBatchTransactions(userId, restoredList)
+                for (tx in restoredList) {
+                    transactionDao.markAsSynced(tx.id)
+                }
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -279,6 +410,7 @@ class FinancialRepository(
         try {
             transactionDao.migrateTransactionsToUser(newUserId)
             accountClosingDao?.migrateClosingsToUser(newUserId)
+            cashCarryOverDao?.migrateCarryOverToUser(newUserId)
         } catch (e: Exception) {
             e.printStackTrace()
         }

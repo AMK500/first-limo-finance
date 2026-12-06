@@ -7,11 +7,11 @@ import kotlinx.coroutines.flow.StateFlow
 enum class AppUsageMode(val titleArabic: String, val description: String) {
     DRIVER_FULL(
         titleArabic = "وضع السائق (النظام الكامل)",
-        description = "دفتر الديون + دفتر النقدية بحساب الشركة والكوميسيون وحاسبة المشاوير"
+        description = "دفتر الديون + دفتر النقدية بحساب الشركة والكوميسيون وتقفيل الحساب"
     ),
     PERSONAL_GENERAL(
         titleArabic = "حساب شخصي وتجاري عام",
-        description = "دفتر الديون + النقدية الشخصية (بدون حساب الشركة والكوميسيون وحاسبة البنزين)"
+        description = "دفتر الديون + النقدية الشخصية (بدون حساب الشركة والكوميسيون)"
     ),
     DEBTS_ONLY(
         titleArabic = "دفتر الديون فقط",

@@ -25,11 +25,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.firstlimo.finance.data.local.CustomerCategory
 import com.firstlimo.finance.data.local.CustomerEntity
 import com.firstlimo.finance.data.local.DebtTransactionEntity
 import com.firstlimo.finance.data.local.DebtType
 import com.firstlimo.finance.ui.components.AddCustomerDialog
 import com.firstlimo.finance.ui.components.AddDebtTransactionSheet
+import com.firstlimo.finance.ui.components.ClearHistoryOptionsDialog
+import com.firstlimo.finance.ui.components.UndoDeleteBanner
 import com.firstlimo.finance.ui.theme.*
 import com.firstlimo.finance.ui.viewmodel.DebtsViewModel
 import java.io.File
@@ -44,8 +47,9 @@ fun CustomerDetailScreen(
 ) {
     val context = LocalContext.current
     val transactions by viewModel.selectedCustomerTransactions.collectAsState()
-    val allCustomersWithBalance by viewModel.customersWithBalance.collectAsState()
+    val allCustomersWithBalance by viewModel.allCustomersWithBalance.collectAsState()
     val currentCustomer = allCustomersWithBalance.firstOrNull { it.customer.id == customer.id }?.customer ?: customer
+    val lastUndo by viewModel.lastUndoSnapshot.collectAsState()
 
     var showAddSheet by remember { mutableStateOf(false) }
     var sheetType by remember { mutableStateOf(DebtType.TOOK) }
@@ -53,6 +57,7 @@ fun CustomerDetailScreen(
     var transactionToDelete by remember { mutableStateOf<DebtTransactionEntity?>(null) }
     var showDeleteCustomerDialog by remember { mutableStateOf(false) }
     var showEditCustomerDialog by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
     var selectedPeriod by remember { mutableStateOf("الكل") }
 
     val todayStr = com.firstlimo.finance.utils.DateUtils.getCurrentDate()
@@ -68,8 +73,11 @@ fun CustomerDetailScreen(
         }
     }
 
-    val totalTook = filteredTransactions.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
-    val totalGave = filteredTransactions.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
+    val carryOver = if (selectedPeriod == "الكل") currentCustomer.carriedOverBalance else 0.0
+    val rawTook = filteredTransactions.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
+    val rawGave = filteredTransactions.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
+    val totalTook = rawTook + (if (carryOver > 0) carryOver else 0.0)
+    val totalGave = rawGave + (if (carryOver < 0) -carryOver else 0.0)
     val netBalance = totalTook - totalGave
 
     val formatter = DecimalFormat("#,##0.00")
@@ -118,6 +126,15 @@ fun CustomerDetailScreen(
                     }
                 },
                 actions = {
+                    // زر علامة السلة لحذف السجل أو الناتج النهائي (مع خيار التراجع)
+                    IconButton(onClick = { showClearHistoryDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = "حذف السجل أو تصفير الناتج",
+                            tint = CrimsonExpense
+                        )
+                    }
+
                     var showMenu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
@@ -294,6 +311,22 @@ fun CustomerDetailScreen(
                             color = if (netBalance > 0) EmeraldCollection else if (netBalance < 0) CrimsonExpense else AccentGold
                         )
 
+                        if (currentCustomer.carriedOverBalance != 0.0) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = AccentGold.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "رصيد مرحّل محفوظ: ${formatter.format(currentCustomer.carriedOverBalance)} ج.م",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentGold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(14.dp))
                         HorizontalDivider(color = DarkCardBorder)
                         Spacer(modifier = Modifier.height(10.dp))
@@ -379,6 +412,17 @@ fun CustomerDetailScreen(
                             border = BorderStroke(1.dp, if (isSelected) AccentBlue else DarkCardBorder)
                         )
                     }
+                }
+            }
+
+            // بانر التراجع عن آخر حذف
+            if (lastUndo != null && lastUndo!!.customer.id == currentCustomer.id) {
+                item {
+                    UndoDeleteBanner(
+                        description = lastUndo!!.description,
+                        onUndo = { viewModel.undoLastDelete() },
+                        onDismiss = { viewModel.dismissUndoBanner() }
+                    )
                 }
             }
 
@@ -588,6 +632,28 @@ fun CustomerDetailScreen(
             onConfirm = { name, phone, address, notes ->
                 viewModel.updateCustomer(currentCustomer, name, phone, address, notes)
                 showEditCustomerDialog = false
+            }
+        )
+    }
+
+    // نافذة خيارات علامة السلة (حذف السجل فقط / حذف السجل والناتج / تراجع)
+    if (showClearHistoryDialog) {
+        val canUndoForCustomer = lastUndo != null && lastUndo!!.customer.id == currentCustomer.id
+        ClearHistoryOptionsDialog(
+            title = "خيارات حذف سجل ${currentCustomer.name}",
+            hasTransactions = transactions.isNotEmpty(),
+            hasCarriedOverBalance = currentCustomer.carriedOverBalance != 0.0,
+            canUndoLastDelete = canUndoForCustomer,
+            undoDescription = if (canUndoForCustomer) lastUndo?.description else null,
+            onDismiss = { showClearHistoryDialog = false },
+            onClearHistoryKeepNet = {
+                viewModel.clearCustomerHistory(currentCustomer, keepNetBalance = true)
+            },
+            onClearAllAndResetNet = {
+                viewModel.clearCustomerHistory(currentCustomer, keepNetBalance = false)
+            },
+            onUndoLastDelete = {
+                viewModel.undoLastDelete()
             }
         )
     }

@@ -13,6 +13,9 @@ interface CustomerDao {
     @Query("UPDATE customers SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id = :customerId")
     suspend fun updatePinnedStatus(customerId: String, isPinned: Boolean, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE customers SET carriedOverBalance = :carriedOverBalance, updatedAt = :updatedAt WHERE id = :customerId")
+    suspend fun updateCarriedOverBalance(customerId: String, carriedOverBalance: Double, updatedAt: Long = System.currentTimeMillis())
+
     @Query("SELECT * FROM customers WHERE userId = :userId AND isDeleted = 0")
     suspend fun getCustomersList(userId: String): List<CustomerEntity>
 
@@ -49,6 +52,9 @@ interface CustomerDao {
 
     @Query("SELECT * FROM debt_transactions WHERE linkedFinancialTransactionId = :linkedId AND isDeleted = 0 LIMIT 1")
     suspend fun getDebtTransactionByLinkedId(linkedId: String): DebtTransactionEntity?
+
+    @Query("SELECT COUNT(*) FROM debt_transactions WHERE linkedFinancialTransactionId = :linkedId")
+    suspend fun countAnyDebtByLinkedId(linkedId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDebtTransaction(transaction: DebtTransactionEntity)

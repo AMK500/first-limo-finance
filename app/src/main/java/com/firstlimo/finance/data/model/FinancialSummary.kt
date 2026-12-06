@@ -1,5 +1,7 @@
 package com.firstlimo.finance.data.model
 
+import com.firstlimo.finance.data.local.CashCarryOverEntity
+
 /**
  * الملخص المالي الإجمالي لكافة الحسابات
  */
@@ -18,15 +20,18 @@ data class FinancialSummary(
          * 2. رصيد النقدية الشخصية = الكوميسيون + إيداعات شخصية - مصاريف شخصية
          * 3. إجمالي الحسابين = رصيد فرست ليموزين + النقدية الشخصية
          */
-        fun calculate(transactions: List<FinancialTransaction>): FinancialSummary {
+        fun calculate(
+            transactions: List<FinancialTransaction>,
+            carryOver: CashCarryOverEntity? = null
+        ): FinancialSummary {
             val activeTransactions = transactions.filter { !it.isDeleted }
 
-            var collections = 0.0
-            var expenses = 0.0
-            var commissions = 0.0
-            var allCommissions = 0.0
-            var personalDeposits = 0.0
-            var personalExpenses = 0.0
+            var collections = carryOver?.collectionOffset ?: 0.0
+            var expenses = carryOver?.expenseOffset ?: 0.0
+            var commissions = carryOver?.commissionOffset ?: 0.0
+            var allCommissions = carryOver?.commissionOffset ?: 0.0
+            var personalDeposits = carryOver?.personalDepositOffset ?: 0.0
+            var personalExpenses = carryOver?.personalExpenseOffset ?: 0.0
 
             for (tx in activeTransactions) {
                 when (tx.type) {

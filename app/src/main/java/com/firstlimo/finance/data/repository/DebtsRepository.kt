@@ -25,11 +25,18 @@ class DebtsRepository(
     }
 
     /**
-     * التأكد من وجود العميل الأساسي "فرست ليموزين"
+     * التأكد من وجود العميل الأساسي "فرست ليموزين" (داخل قسم العملاء)
      */
     suspend fun ensureSystemCustomerExists(userId: String): CustomerEntity {
         val existing = customerDao.getSystemCustomer(userId)
-        if (existing != null) return existing
+        if (existing != null) {
+            if (existing.category != CustomerCategory.CUSTOMER) {
+                val fixed = existing.copy(category = CustomerCategory.CUSTOMER, updatedAt = System.currentTimeMillis())
+                customerDao.insertCustomer(fixed)
+                return fixed
+            }
+            return existing
+        }
 
         val systemCustomer = CustomerEntity(
             id = "sys_first_limo_$userId",
@@ -38,14 +45,61 @@ class DebtsRepository(
             phone = null,
             address = "الشركة الرئيسية",
             notes = "حساب الشركة المالي المربوط بالمالية والمصاريف تلقائياً",
-            isSystem = true
+            isSystem = true,
+            category = CustomerCategory.CUSTOMER
         )
         customerDao.insertCustomer(systemCustomer)
         return systemCustomer
     }
 
     /**
-     * جلب قائمة العملاء مع أرصدتهم المحسوبة (أخذت، أعطيت، الصافي)
+     * مزامنة معاملات الكوميسيون القديمة غير المربوطة بحساب فرست ليموزين في دفتر الديون
+     */
+    suspend fun backfillSystemCommissions(userId: String) {
+        if (userId.isBlank()) return
+        try {
+            val sysCustomer = ensureSystemCustomerExists(userId)
+            val allFinTxs = transactionDao.getTransactionsListForUser(userId)
+            val addedDebts = mutableListOf<DebtTransactionEntity>()
+            for (fin in allFinTxs) {
+                if (!fin.isDeleted && fin.type == TransactionType.COMMISSION.name) {
+                    val alreadyLinkedCount = customerDao.countAnyDebtByLinkedId(fin.id)
+                    if (alreadyLinkedCount == 0) {
+                        val noteText = if (fin.notes.isBlank()) "كوميسيون" else "كوميسيون: ${fin.notes}"
+                        val debtEntity = DebtTransactionEntity(
+                            id = UUID.randomUUID().toString(),
+                            userId = userId,
+                            customerId = sysCustomer.id,
+                            type = DebtType.GAVE.name,
+                            amount = fin.amount,
+                            dateString = fin.dateString,
+                            timeString = fin.timeString,
+                            notes = noteText,
+                            receiptImagePath = fin.receiptImagePath,
+                            linkedFinancialTransactionId = fin.id,
+                            createdAt = fin.createdAt,
+                            updatedAt = System.currentTimeMillis(),
+                            isDeleted = false
+                        )
+                        customerDao.insertDebtTransaction(debtEntity)
+                        addedDebts.add(debtEntity)
+                    }
+                }
+            }
+            if (addedDebts.isNotEmpty()) {
+                try {
+                    syncService.uploadBatchDebtTransactions(userId, addedDebts)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /**
+     * جلب قائمة العملاء مع أرصدتهم المحسوبة (أخذت، أعطيت، الصافي) مع احتساب الرصيد المرحّل
      */
     fun getCustomersWithBalance(userId: String): Flow<List<CustomerWithBalance>> {
         return combine(
@@ -55,8 +109,11 @@ class DebtsRepository(
             val transByCustomer = transactions.groupBy { it.customerId }
             customers.map { customer ->
                 val list = transByCustomer[customer.id] ?: emptyList()
-                val totalTook = list.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
-                val totalGave = list.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
+                val rawTook = list.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
+                val rawGave = list.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
+                val carry = customer.carriedOverBalance
+                val totalTook = rawTook + (if (carry > 0) carry else 0.0)
+                val totalGave = rawGave + (if (carry < 0) -carry else 0.0)
                 val netBalance = totalTook - totalGave
                 val lastDate = list.firstOrNull()?.dateString
                 CustomerWithBalance(
@@ -184,21 +241,29 @@ class DebtsRepository(
 
             val finId = linkedFinId ?: UUID.randomUUID().toString()
             linkedFinId = finId
+            val existingFin = transactionDao.getTransactionById(finId)
+            val resolvedFinType = if (existingFin != null && existingFin.type == TransactionType.COMMISSION.name && transaction.type == DebtType.GAVE.name) {
+                TransactionType.COMMISSION
+            } else {
+                finType
+            }
 
             val finEntity = TransactionEntity(
                 id = finId,
                 userId = transaction.userId,
-                type = finType.name,
+                type = resolvedFinType.name,
                 amount = transaction.amount,
-                timestamp = System.currentTimeMillis(),
+                timestamp = existingFin?.timestamp ?: System.currentTimeMillis(),
                 dateString = transaction.dateString,
                 timeString = transaction.timeString,
                 notes = transaction.notes,
                 receiptImagePath = transaction.receiptImagePath,
-                createdAt = transaction.createdAt,
+                createdAt = existingFin?.createdAt ?: transaction.createdAt,
                 updatedAt = System.currentTimeMillis(),
                 isDeleted = false,
-                isSynced = false
+                isSynced = false,
+                isSettled = existingFin?.isSettled ?: false,
+                settlementId = existingFin?.settlementId
             )
             transactionDao.insertTransaction(finEntity)
         }
@@ -220,14 +285,75 @@ class DebtsRepository(
      * حذف معاملة ديون (وإلغاء المعاملة المالية المربوطة بها إن وجدت)
      */
     suspend fun deleteDebtTransaction(transaction: DebtTransactionEntity) {
-        customerDao.softDeleteDebtTransaction(transaction.id)
+        val now = System.currentTimeMillis()
+        customerDao.softDeleteDebtTransaction(transaction.id, now)
         if (!transaction.linkedFinancialTransactionId.isNullOrBlank()) {
-            transactionDao.softDeleteTransaction(transaction.linkedFinancialTransactionId)
+            transactionDao.softDeleteTransaction(transaction.linkedFinancialTransactionId, now)
         }
         try {
-            syncService.uploadDebtTransaction(transaction.userId, transaction.copy(isDeleted = true, updatedAt = System.currentTimeMillis()))
+            syncService.uploadDebtTransaction(transaction.userId, transaction.copy(isDeleted = true, updatedAt = now))
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+    }
+
+    /**
+     * حذف سجل المعاملات داخل عميل/مورد مع الإبقاء على الناتج النهائي أو حذفه معاً
+     */
+    suspend fun clearCustomerHistory(
+        customer: CustomerEntity,
+        transactionsToClear: List<DebtTransactionEntity>,
+        newCarriedOverBalance: Double
+    ) {
+        val now = System.currentTimeMillis()
+        customerDao.softDeleteDebtTransactionsForCustomer(customer.id, now)
+        customerDao.updateCarriedOverBalance(customer.id, newCarriedOverBalance, now)
+
+        val updatedCustomer = customer.copy(carriedOverBalance = newCarriedOverBalance, updatedAt = now)
+        if (customer.userId.isNotBlank()) {
+            try {
+                syncService.uploadCustomer(customer.userId, updatedCustomer)
+                if (transactionsToClear.isNotEmpty()) {
+                    val deletedList = transactionsToClear.map { it.copy(isDeleted = true, updatedAt = now) }
+                    syncService.uploadBatchDebtTransactions(customer.userId, deletedList)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    /**
+     * التراجع عن آخر حذف (استعادة المعاملات المحذوفة والرصيد المرحّل السابق)
+     */
+    suspend fun restoreAfterUndo(
+        customer: CustomerEntity,
+        previousCarriedOverBalance: Double,
+        transactionsToRestore: List<DebtTransactionEntity>
+    ) {
+        val now = System.currentTimeMillis()
+        customerDao.updateCarriedOverBalance(customer.id, previousCarriedOverBalance, now)
+
+        val restoredList = transactionsToRestore.map { it.copy(isDeleted = false, updatedAt = now) }
+        if (restoredList.isNotEmpty()) {
+            customerDao.insertAllDebtTransactions(restoredList)
+            for (tx in restoredList) {
+                if (!tx.linkedFinancialTransactionId.isNullOrBlank()) {
+                    transactionDao.restoreSoftDeletedTransaction(tx.linkedFinancialTransactionId, now)
+                }
+            }
+        }
+
+        val updatedCustomer = customer.copy(carriedOverBalance = previousCarriedOverBalance, updatedAt = now)
+        if (customer.userId.isNotBlank()) {
+            try {
+                syncService.uploadCustomer(customer.userId, updatedCustomer)
+                if (restoredList.isNotEmpty()) {
+                    syncService.uploadBatchDebtTransactions(customer.userId, restoredList)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.firstlimo.finance.data.local.CustomerCategory
 import com.firstlimo.finance.data.local.CustomerEntity
 import com.firstlimo.finance.data.model.CustomerWithBalance
 import com.firstlimo.finance.ui.components.AddCustomerDialog
@@ -35,6 +36,11 @@ fun DebtsScreen(
     val customers by viewModel.customersWithBalance.collectAsState()
     val summary by viewModel.debtsSummary.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
+    val selectedCategory by viewModel.selectedCategory.collectAsState()
+
+    val isSupplierTab = selectedCategory == CustomerCategory.SUPPLIER
+    val entityLabel = if (isSupplierTab) "مورد" else "عميل"
+    val entityPluralLabel = if (isSupplierTab) "الموردين" else "العملاء"
 
     var showAddDialog by remember { mutableStateOf(false) }
     var customerToEdit by remember { mutableStateOf<CustomerEntity?>(null) }
@@ -50,7 +56,7 @@ fun DebtsScreen(
                 contentColor = DarkBackground,
                 shape = RoundedCornerShape(16.dp),
                 icon = { Icon(Icons.Default.PersonAdd, contentDescription = null) },
-                text = { Text("إضافة عميل", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                text = { Text("إضافة $entityLabel", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
             )
         },
         containerColor = DarkBackground
@@ -63,6 +69,84 @@ fun DebtsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { Spacer(modifier = Modifier.height(8.dp)) }
+
+            // 0. شريط التبديل المنفصل: العملاء | الموردين
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = DarkCardSurface,
+                    border = BorderStroke(1.dp, DarkCardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val isCustomersSelected = selectedCategory == CustomerCategory.CUSTOMER
+                        val isSuppliersSelected = selectedCategory == CustomerCategory.SUPPLIER
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { viewModel.selectedCategory.value = CustomerCategory.CUSTOMER },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isCustomersSelected) AccentBlue.copy(alpha = 0.2f) else Color.Transparent,
+                            border = if (isCustomersSelected) BorderStroke(1.dp, AccentBlue.copy(alpha = 0.6f)) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = if (isCustomersSelected) AccentBlue else TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "العملاء",
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isCustomersSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isCustomersSelected) AccentBlue else TextSecondary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { viewModel.selectedCategory.value = CustomerCategory.SUPPLIER },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSuppliersSelected) AccentGold.copy(alpha = 0.2f) else Color.Transparent,
+                            border = if (isSuppliersSelected) BorderStroke(1.dp, AccentGold.copy(alpha = 0.6f)) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalShipping,
+                                    contentDescription = null,
+                                    tint = if (isSuppliersSelected) AccentGold else TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "الموردين",
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSuppliersSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSuppliersSelected) AccentGold else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // 1. كارت ملخص الديون الإجمالي (أخذت أخضر / أعطيت أحمر)
             item {
@@ -83,7 +167,7 @@ fun DebtsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "ملخص دفتر الديون",
+                                text = "ملخص دفتر $entityPluralLabel",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
@@ -93,7 +177,7 @@ fun DebtsScreen(
                                 color = DarkSurface
                             ) {
                                 Text(
-                                    text = "العملاء (${customers.size})",
+                                    text = "$entityPluralLabel (${summary.customersCount})",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = TextSecondary,
@@ -141,7 +225,7 @@ fun DebtsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { viewModel.searchQuery.value = it },
-                    placeholder = { Text("بحث عن عميل بالاسم أو رقم الهاتف...", color = TextTertiary, fontSize = 13.sp) },
+                    placeholder = { Text("بحث عن $entityLabel بالاسم أو رقم الهاتف...", color = TextTertiary, fontSize = 13.sp) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -172,7 +256,7 @@ fun DebtsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "قائمة الحسابات والعملاء",
+                        text = if (isSupplierTab) "قائمة الموردين" else "قائمة الحسابات والعملاء",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextSecondary
@@ -192,8 +276,8 @@ fun DebtsScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.PeopleOutline, contentDescription = null, tint = TextTertiary, modifier = Modifier.size(54.dp))
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("لا يوجد عملاء يطابقون البحث", color = TextSecondary, fontSize = 14.sp)
-                            Text("اضغط على زر '+ إضافة عميل' لإضافة عميلك الأول", color = TextTertiary, fontSize = 12.sp)
+                            Text("لا يوجد ${if (isSupplierTab) "موردون" else "عملاء"} يطابقون البحث", color = TextSecondary, fontSize = 14.sp)
+                            Text("اضغط على زر '+ إضافة $entityLabel' للإضافة", color = TextTertiary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -213,18 +297,19 @@ fun DebtsScreen(
         }
     }
 
-    // نافذة إضافة عميل جديد
+    // نافذة إضافة عميل/مورد جديد
     if (showAddDialog) {
         AddCustomerDialog(
+            category = selectedCategory,
             onDismiss = { showAddDialog = false },
             onConfirm = { name, phone, address, notes ->
-                viewModel.addCustomer(name, phone, address, notes)
+                viewModel.addCustomer(name, phone, address, notes, selectedCategory)
                 showAddDialog = false
             }
         )
     }
 
-    // نافذة تعديل بيانات العميل
+    // نافذة تعديل بيانات العميل/المورد
     if (customerToEdit != null) {
         AddCustomerDialog(
             initialCustomer = customerToEdit,
@@ -236,12 +321,14 @@ fun DebtsScreen(
         )
     }
 
-    // نافذة تأكيد حذف العميل
+    // نافذة تأكيد حذف العميل/المورد
     if (customerToDelete != null) {
+        val delIsSupplier = customerToDelete!!.category == CustomerCategory.SUPPLIER
+        val delLabel = if (delIsSupplier) "المورد" else "العميل"
         AlertDialog(
             onDismissRequest = { customerToDelete = null },
-            title = { Text("حذف العميل", color = CrimsonExpense, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
-            text = { Text("هل أنت متأكد من حذف العميل \"${customerToDelete!!.name}\" وجميع معاملاته نهائياً؟", color = TextPrimary, fontSize = 14.sp) },
+            title = { Text("حذف $delLabel", color = CrimsonExpense, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+            text = { Text("هل أنت متأكد من حذف $delLabel \"${customerToDelete!!.name}\" وجميع معاملاته نهائياً؟", color = TextPrimary, fontSize = 14.sp) },
             confirmButton = {
                 Button(
                     onClick = {

@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.firstlimo.finance.data.local.AccountClosingEntity
 import com.firstlimo.finance.data.local.AppDatabase
+import com.firstlimo.finance.data.local.CashCarryOverEntity
 import com.firstlimo.finance.data.model.ClosingReportData
 import com.firstlimo.finance.data.model.FinancialSummary
 import com.firstlimo.finance.data.model.FinancialTransaction
@@ -30,7 +31,8 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
         firestoreSyncService = firestoreSyncService,
         context = application,
         customerDao = database.customerDao(),
-        accountClosingDao = database.accountClosingDao()
+        accountClosingDao = database.accountClosingDao(),
+        cashCarryOverDao = database.cashCarryOverDao()
     )
     private val networkMonitor = NetworkMonitor(application)
     private val updateService = GitHubUpdateService()
@@ -39,9 +41,9 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
     val currentAppVersion: String
         get() = try {
             val pInfo = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-            pInfo.versionName ?: "2.13"
+            pInfo.versionName ?: "2.14"
         } catch (e: Exception) {
-            "2.13"
+            "2.14"
         }
 
     val currentVersionCode: Long
@@ -54,7 +56,7 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
                 pInfo.versionCode.toLong()
             }
         } catch (e: Exception) {
-            25L
+            26L
         }
 
     // هوية المستخدم الحالي
@@ -87,6 +89,23 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
     // بيانات تقرير التقفيل الحالي المفتوح للعرض أو التنفيذ
     private val _activeClosingReport = MutableStateFlow<ClosingReportData?>(null)
     val activeClosingReport: StateFlow<ClosingReportData?> = _activeClosingReport
+
+    // الرصيد المرحّل لدفتر النقدية عند حذف السجل مع بقاء الناتج
+    val cashCarryOver: StateFlow<CashCarryOverEntity?> = _currentUserId
+        .flatMapLatest { userId ->
+            if (userId.isEmpty()) flowOf(null)
+            else repository.getCashCarryOver(userId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    data class LastCashUndoSnapshot(
+        val previousCarryOver: CashCarryOverEntity,
+        val deletedTransactions: List<FinancialTransaction>,
+        val description: String
+    )
+
+    private val _lastUndoSnapshot = MutableStateFlow<LastCashUndoSnapshot?>(null)
+    val lastUndoSnapshot: StateFlow<LastCashUndoSnapshot?> = _lastUndoSnapshot
 
     // حالة الاتصال والمزامنة
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -220,9 +239,88 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteTransaction(transaction: FinancialTransaction) {
+        val userId = _currentUserId.value
+        if (userId.isEmpty()) return
+        val currentCarry = cashCarryOver.value ?: CashCarryOverEntity(userId = userId)
+        _lastUndoSnapshot.value = LastCashUndoSnapshot(
+            previousCarryOver = currentCarry,
+            deletedTransactions = listOf(transaction),
+            description = "تم حذف عملية (${transaction.type.titleArabic})"
+        )
         viewModelScope.launch {
             repository.deleteTransaction(transaction)
         }
+    }
+
+    /**
+     * حذف سجل المعاملات في دفتر النقدية مع خيار الإبقاء على الناتج النهائي أو تصفيره معاً
+     */
+    fun clearCashHistory(keepNetTotals: Boolean) {
+        val userId = _currentUserId.value
+        if (userId.isEmpty()) return
+        val activeTxs = transactions.value.filter { !it.isDeleted }
+        val currentCarry = cashCarryOver.value ?: CashCarryOverEntity(userId = userId)
+
+        if (activeTxs.isEmpty() && !currentCarry.hasNonZeroValues()) return
+
+        _lastUndoSnapshot.value = LastCashUndoSnapshot(
+            previousCarryOver = currentCarry,
+            deletedTransactions = activeTxs,
+            description = if (keepNetTotals) {
+                "تم حذف السجل مع الإبقاء على الناتج النهائي"
+            } else {
+                "تم حذف السجل وتصفير الناتج النهائي"
+            }
+        )
+
+        val nextCarry = if (keepNetTotals) {
+            var col = currentCarry.collectionOffset
+            var exp = currentCarry.expenseOffset
+            var com = currentCarry.commissionOffset
+            var pDep = currentCarry.personalDepositOffset
+            var pExp = currentCarry.personalExpenseOffset
+            for (tx in activeTxs) {
+                when (tx.type) {
+                    TransactionType.COLLECTION -> if (!tx.isSettled) col += tx.amount
+                    TransactionType.EXPENSE -> if (!tx.isSettled) exp += tx.amount
+                    TransactionType.COMMISSION -> com += tx.amount
+                    TransactionType.PERSONAL_DEPOSIT -> pDep += tx.amount
+                    TransactionType.PERSONAL_EXPENSE -> pExp += tx.amount
+                }
+            }
+            CashCarryOverEntity(
+                userId = userId,
+                collectionOffset = col,
+                expenseOffset = exp,
+                commissionOffset = com,
+                personalDepositOffset = pDep,
+                personalExpenseOffset = pExp
+            )
+        } else {
+            CashCarryOverEntity(userId = userId)
+        }
+
+        viewModelScope.launch {
+            repository.clearCashHistory(userId, activeTxs, nextCarry)
+        }
+    }
+
+    fun undoLastDelete() {
+        val snapshot = _lastUndoSnapshot.value ?: return
+        val userId = _currentUserId.value
+        if (userId.isEmpty()) return
+        _lastUndoSnapshot.value = null
+        viewModelScope.launch {
+            repository.restoreCashAfterUndo(
+                userId = userId,
+                previousCarryOver = snapshot.previousCarryOver,
+                deletedTransactions = snapshot.deletedTransactions
+            )
+        }
+    }
+
+    fun dismissUndoBanner() {
+        _lastUndoSnapshot.value = null
     }
 
     // ==========================================
@@ -341,7 +439,10 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
             startDateString = startDate,
             startTimeString = startTime,
             startReferenceTitle = refTitle,
-            included = unsettledLimo
+            included = unsettledLimo,
+            extraCollectionOffset = cashCarryOver.value?.collectionOffset ?: 0.0,
+            extraExpenseOffset = cashCarryOver.value?.expenseOffset ?: 0.0,
+            extraCommissionOffset = cashCarryOver.value?.commissionOffset ?: 0.0
         )
     }
 
@@ -351,11 +452,14 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
         startDateString: String,
         startTimeString: String,
         startReferenceTitle: String,
-        included: List<FinancialTransaction>
+        included: List<FinancialTransaction>,
+        extraCollectionOffset: Double = 0.0,
+        extraExpenseOffset: Double = 0.0,
+        extraCommissionOffset: Double = 0.0
     ) {
-        var totalCollection = 0.0
-        var totalExpense = 0.0
-        var totalCommission = 0.0
+        var totalCollection = extraCollectionOffset
+        var totalExpense = extraExpenseOffset
+        var totalCommission = extraCommissionOffset
 
         for (tx in included) {
             when (tx.type) {

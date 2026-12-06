@@ -19,16 +19,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.firstlimo.finance.data.local.CustomerCategory
 import com.firstlimo.finance.data.local.CustomerEntity
 import com.firstlimo.finance.ui.theme.*
 
 @Composable
 fun AddCustomerDialog(
     initialCustomer: CustomerEntity? = null,
+    category: String = initialCustomer?.category ?: CustomerCategory.CUSTOMER,
     onDismiss: () -> Unit,
     onConfirm: (name: String, phone: String?, address: String?, notes: String?) -> Unit
 ) {
     val isEditing = initialCustomer != null
+    val isSupplier = category == CustomerCategory.SUPPLIER
+    val entityLabel = if (isSupplier) "مورد" else "عميل"
     var name by remember { mutableStateOf(initialCustomer?.name ?: "") }
     var phone by remember { mutableStateOf(initialCustomer?.phone ?: "") }
     var address by remember { mutableStateOf(initialCustomer?.address ?: "") }
@@ -65,7 +69,7 @@ fun AddCustomerDialog(
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = if (isEditing) "تعديل بيانات العميل" else "إضافة عميل جديد",
+                        text = if (isEditing) "تعديل بيانات ال$entityLabel" else "إضافة $entityLabel جديد",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
