@@ -134,8 +134,10 @@ class FinancialRepository(
         val now = System.currentTimeMillis()
         transactionDao.softDeleteTransaction(transaction.id, now)
 
+        var linkedDebtToDelete: DebtTransactionEntity? = null
         if (customerDao != null) {
             try {
+                linkedDebtToDelete = customerDao.getDebtTransactionByLinkedId(transaction.id)
                 customerDao.softDeleteByLinkedId(transaction.id, now)
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -150,6 +152,12 @@ class FinancialRepository(
                 transaction.copy(isDeleted = true, updatedAt = now)
             )
             transactionDao.markAsSynced(transaction.id)
+            if (linkedDebtToDelete != null) {
+                firestoreSyncService.uploadDebtTransaction(
+                    transaction.userId,
+                    linkedDebtToDelete.copy(isDeleted = true, updatedAt = now)
+                )
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -293,10 +301,32 @@ class FinancialRepository(
         newCarryOver: CashCarryOverEntity
     ) {
         val now = System.currentTimeMillis()
-        transactionDao.softDeleteAllForUser(userId, now)
-        for (tx in transactionsToClear) {
-            customerDao?.softDeleteByLinkedId(tx.id, now)
+        val linkedDebtsToDelete = mutableListOf<DebtTransactionEntity>()
+        if (customerDao != null) {
+            for (tx in transactionsToClear) {
+                val linkedDebt = customerDao.getDebtTransactionByLinkedId(tx.id)
+                if (linkedDebt != null) {
+                    linkedDebtsToDelete.add(linkedDebt.copy(isDeleted = true, updatedAt = now))
+                }
+                customerDao.softDeleteByLinkedId(tx.id, now)
+            }
+            // تنظيف أي معاملات مربوطة أخرى داخل حساب فرست ليموزين لتتطابق تماماً مع دفتر النقدية
+            val sysCustomer = customerDao.getSystemCustomer(userId)
+            if (sysCustomer != null) {
+                val remainingSysTxs = customerDao.getDebtTransactionsForCustomerList(sysCustomer.id)
+                for (d in remainingSysTxs) {
+                    if (!d.linkedFinancialTransactionId.isNullOrBlank()) {
+                        linkedDebtsToDelete.add(d.copy(isDeleted = true, updatedAt = now))
+                        customerDao.softDeleteDebtTransaction(d.id, now)
+                    }
+                }
+                if (!newCarryOver.hasNonZeroLimoValues()) {
+                    customerDao.updateCarriedOverBalance(sysCustomer.id, 0.0, now)
+                }
+            }
         }
+
+        transactionDao.softDeleteAllForUser(userId, now)
         cashCarryOverDao?.upsertCarryOver(newCarryOver.copy(updatedAt = now))
 
         autoSaveWithClosings(userId)
@@ -309,6 +339,9 @@ class FinancialRepository(
                 for (tx in deletedList) {
                     transactionDao.markAsSynced(tx.id)
                 }
+            }
+            if (linkedDebtsToDelete.isNotEmpty()) {
+                firestoreSyncService.uploadBatchDebtTransactions(userId, linkedDebtsToDelete.distinctBy { it.id })
             }
         } catch (e: Exception) {
             e.printStackTrace()

@@ -53,12 +53,36 @@ class DebtsRepository(
     }
 
     /**
-     * مزامنة معاملات الكوميسيون القديمة غير المربوطة بحساب فرست ليموزين في دفتر الديون
+     * مزامنة معاملات الكوميسيون القديمة غير المربوطة، وتنظيف أي معاملات مربوطة بمحذوف في دفتر النقدية
      */
     suspend fun backfillSystemCommissions(userId: String) {
         if (userId.isBlank()) return
         try {
             val sysCustomer = ensureSystemCustomerExists(userId)
+            val now = System.currentTimeMillis()
+
+            // 1. تنظيف أي معاملة في فرست ليموزين مربوطة بمعاملة مالية تم حذفها من دفتر النقدية
+            val sysDebts = customerDao.getDebtTransactionsForCustomerList(sysCustomer.id)
+            val orphanedDebts = mutableListOf<DebtTransactionEntity>()
+            for (d in sysDebts) {
+                val linkedId = d.linkedFinancialTransactionId
+                if (!linkedId.isNullOrBlank()) {
+                    val linkedFin = transactionDao.getTransactionById(linkedId)
+                    if (linkedFin == null || linkedFin.isDeleted) {
+                        customerDao.softDeleteDebtTransaction(d.id, now)
+                        orphanedDebts.add(d.copy(isDeleted = true, updatedAt = now))
+                    }
+                }
+            }
+            if (orphanedDebts.isNotEmpty()) {
+                try {
+                    syncService.uploadBatchDebtTransactions(userId, orphanedDebts)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+
+            // 2. ربط معاملات الكوميسيون السابقة غير المربوطة
             val allFinTxs = transactionDao.getTransactionsListForUser(userId)
             val addedDebts = mutableListOf<DebtTransactionEntity>()
             for (fin in allFinTxs) {
@@ -282,16 +306,24 @@ class DebtsRepository(
     }
 
     /**
-     * حذف معاملة ديون (وإلغاء المعاملة المالية المربوطة بها إن وجدت)
+     * حذف معاملة ديون (وإلغاء المعاملة المالية المربوطة بها محلياً وسحابياً)
      */
     suspend fun deleteDebtTransaction(transaction: DebtTransactionEntity) {
         val now = System.currentTimeMillis()
         customerDao.softDeleteDebtTransaction(transaction.id, now)
+        var deletedFin: TransactionEntity? = null
         if (!transaction.linkedFinancialTransactionId.isNullOrBlank()) {
+            deletedFin = transactionDao.getTransactionById(transaction.linkedFinancialTransactionId)
             transactionDao.softDeleteTransaction(transaction.linkedFinancialTransactionId, now)
         }
         try {
             syncService.uploadDebtTransaction(transaction.userId, transaction.copy(isDeleted = true, updatedAt = now))
+            if (deletedFin != null) {
+                syncService.uploadTransaction(
+                    transaction.userId,
+                    deletedFin.toDomain().copy(isDeleted = true, updatedAt = now)
+                )
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
