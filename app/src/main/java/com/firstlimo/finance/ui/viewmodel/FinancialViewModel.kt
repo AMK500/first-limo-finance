@@ -41,9 +41,9 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
     val currentAppVersion: String
         get() = try {
             val pInfo = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-            pInfo.versionName ?: "2.14"
+            pInfo.versionName ?: "2.15"
         } catch (e: Exception) {
-            "2.14"
+            "2.15"
         }
 
     val currentVersionCode: Long
@@ -56,7 +56,7 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
                 pInfo.versionCode.toLong()
             }
         } catch (e: Exception) {
-            26L
+            27L
         }
 
     // هوية المستخدم الحالي
@@ -302,6 +302,56 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             repository.clearCashHistory(userId, activeTxs, nextCarry)
+        }
+    }
+
+    /**
+     * حذف معاملات الحركة النقدية فقط (إيداع شخصي / مصروف شخصي) بدون حذف باقي المعاملات
+     */
+    fun clearPersonalCashHistory(keepPersonalBalance: Boolean) {
+        val userId = _currentUserId.value
+        if (userId.isEmpty()) return
+        val activePersonalTxs = transactions.value.filter {
+            !it.isDeleted &&
+                (it.type == TransactionType.PERSONAL_DEPOSIT || it.type == TransactionType.PERSONAL_EXPENSE)
+        }
+        val currentCarry = cashCarryOver.value ?: CashCarryOverEntity(userId = userId)
+
+        if (activePersonalTxs.isEmpty() &&
+            currentCarry.personalDepositOffset == 0.0 &&
+            currentCarry.personalExpenseOffset == 0.0
+        ) return
+
+        _lastUndoSnapshot.value = LastCashUndoSnapshot(
+            previousCarryOver = currentCarry,
+            deletedTransactions = activePersonalTxs,
+            description = if (keepPersonalBalance) {
+                "تم حذف سجل الحركة النقدية مع بقاء الرصيد"
+            } else {
+                "تم حذف معاملات الحركة النقدية بأرقامها"
+            }
+        )
+
+        val nextCarry = if (keepPersonalBalance) {
+            var pDep = currentCarry.personalDepositOffset
+            var pExp = currentCarry.personalExpenseOffset
+            for (tx in activePersonalTxs) {
+                if (tx.type == TransactionType.PERSONAL_DEPOSIT) pDep += tx.amount
+                else if (tx.type == TransactionType.PERSONAL_EXPENSE) pExp += tx.amount
+            }
+            currentCarry.copy(
+                personalDepositOffset = pDep,
+                personalExpenseOffset = pExp
+            )
+        } else {
+            currentCarry.copy(
+                personalDepositOffset = 0.0,
+                personalExpenseOffset = 0.0
+            )
+        }
+
+        viewModelScope.launch {
+            repository.clearPersonalCashHistory(userId, activePersonalTxs, nextCarry)
         }
     }
 

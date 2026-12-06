@@ -27,6 +27,10 @@ fun ClearHistoryOptionsDialog(
     hasCarriedOverBalance: Boolean,
     canUndoLastDelete: Boolean,
     undoDescription: String? = null,
+    keepNetTitle: String = "حذف سجل المعاملات فقط (بدون حذف الناتج)",
+    keepNetSubtitle: String = "يمسح السجل ويبقي الناتج النهائي في الأعلى لتُخصم أو تُضاف عليه أي معاملات جديدة",
+    resetNetTitle: String = if (hasTransactions) "حذف المعاملات والناتج النهائي معاً" else "حذف وتصفير الناتج النهائي",
+    resetNetSubtitle: String = "يمسح السجل ويُصفّر الرصيد/الناتج النهائي بالكامل إلى 0.00",
     onDismiss: () -> Unit,
     onClearHistoryKeepNet: () -> Unit,
     onClearAllAndResetNet: () -> Unit,
@@ -91,13 +95,13 @@ fun ClearHistoryOptionsDialog(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "حذف سجل المعاملات فقط (بدون حذف الناتج)",
+                                    text = keepNetTitle,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = AccentGold
                                 )
                                 Text(
-                                    text = "يمسح السجل ويبقي الناتج النهائي في الأعلى لتُخصم أو تُضاف عليه أي معاملات جديدة",
+                                    text = keepNetSubtitle,
                                     fontSize = 11.sp,
                                     color = TextSecondary,
                                     lineHeight = 16.sp
@@ -132,13 +136,13 @@ fun ClearHistoryOptionsDialog(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = if (hasTransactions) "حذف المعاملات والناتج النهائي معاً" else "حذف وتصفير الناتج النهائي",
+                                    text = resetNetTitle,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = CrimsonExpense
                                 )
                                 Text(
-                                    text = "يمسح السجل ويُصفّر الرصيد/الناتج النهائي بالكامل إلى 0.00",
+                                    text = resetNetSubtitle,
                                     fontSize = 11.sp,
                                     color = TextSecondary,
                                     lineHeight = 16.sp

@@ -52,6 +52,7 @@ fun DashboardScreen(
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var showClosingPickerModal by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showClearPersonalCashDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -310,6 +311,19 @@ fun DashboardScreen(
                         color = TextPrimary
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        // زر مستقل لحذف معاملات الحركة النقدية فقط (بدون باقي المعاملات)
+                        IconButton(
+                            onClick = { showClearPersonalCashDialog = true },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountBalanceWallet,
+                                contentDescription = "حذف معاملات الحركة النقدية فقط",
+                                tint = AmberPersonalCash,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        // زر حذف كافة السجل
                         IconButton(
                             onClick = { showClearHistoryDialog = true },
                             modifier = Modifier.size(34.dp)
@@ -420,6 +434,30 @@ fun DashboardScreen(
             onDismiss = { showClearHistoryDialog = false },
             onClearHistoryKeepNet = { viewModel.clearCashHistory(keepNetTotals = true) },
             onClearAllAndResetNet = { viewModel.clearCashHistory(keepNetTotals = false) },
+            onUndoLastDelete = { viewModel.undoLastDelete() }
+        )
+    }
+
+    // نافذة حذف معاملات الحركة النقدية فقط (بدون باقي المعاملات)
+    if (showClearPersonalCashDialog) {
+        val hasPersonalTxs = transactions.any {
+            it.type == TransactionType.PERSONAL_DEPOSIT || it.type == TransactionType.PERSONAL_EXPENSE
+        }
+        val hasPersonalCarry = (cashCarryOver?.personalDepositOffset ?: 0.0) != 0.0 ||
+            (cashCarryOver?.personalExpenseOffset ?: 0.0) != 0.0
+        ClearHistoryOptionsDialog(
+            title = "حذف معاملات الحركة النقدية فقط",
+            hasTransactions = hasPersonalTxs,
+            hasCarriedOverBalance = hasPersonalCarry,
+            canUndoLastDelete = lastUndo != null,
+            undoDescription = lastUndo?.description,
+            keepNetTitle = "حذف سجل الحركة النقدية فقط (مع بقاء الرصيد)",
+            keepNetSubtitle = "يحذف معاملات الإيداع والمصروف الشخصي من السجل فقط دون المساس برصيد النقدية أو معاملات فرست ليموزين",
+            resetNetTitle = if (hasPersonalTxs) "حذف معاملات الحركة النقدية بأرقامها والرصيد" else "تصفير رصيد الحركة النقدية المرحّل",
+            resetNetSubtitle = "يحذف معاملات الحركة النقدية ويُصفّر أرقامها ورصيدها بالكامل دون المساس بباقي المعاملات",
+            onDismiss = { showClearPersonalCashDialog = false },
+            onClearHistoryKeepNet = { viewModel.clearPersonalCashHistory(keepPersonalBalance = true) },
+            onClearAllAndResetNet = { viewModel.clearPersonalCashHistory(keepPersonalBalance = false) },
             onUndoLastDelete = { viewModel.undoLastDelete() }
         )
     }

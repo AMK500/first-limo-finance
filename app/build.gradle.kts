@@ -14,8 +14,8 @@ android {
         applicationId = "com.firstlimo.finance"
         minSdk = 24
         targetSdk = 35
-        versionCode = 26
-        versionName = "2.14"
+        versionCode = 27
+        versionName = "2.15"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

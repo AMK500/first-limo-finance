@@ -316,6 +316,34 @@ class FinancialRepository(
     }
 
     /**
+     * حذف معاملات الحركة النقدية فقط (إيداع/مصروف شخصي) بدون المساس بباقي المعاملات
+     */
+    suspend fun clearPersonalCashHistory(
+        userId: String,
+        personalTxsToClear: List<FinancialTransaction>,
+        newCarryOver: CashCarryOverEntity
+    ) {
+        val now = System.currentTimeMillis()
+        transactionDao.softDeletePersonalCashForUser(userId, now)
+        cashCarryOverDao?.upsertCarryOver(newCarryOver.copy(updatedAt = now))
+
+        autoSaveWithClosings(userId)
+
+        try {
+            firestoreSyncService.uploadCashCarryOver(userId, newCarryOver.copy(updatedAt = now))
+            if (personalTxsToClear.isNotEmpty()) {
+                val deletedList = personalTxsToClear.map { it.copy(isDeleted = true, updatedAt = now) }
+                firestoreSyncService.uploadBatchTransactions(userId, deletedList)
+                for (tx in deletedList) {
+                    transactionDao.markAsSynced(tx.id)
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /**
      * التراجع عن آخر حذف في دفتر النقدية
      */
     suspend fun restoreCashAfterUndo(
