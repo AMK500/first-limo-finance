@@ -41,9 +41,9 @@ class FinancialViewModel(application: Application) : AndroidViewModel(applicatio
     val currentAppVersion: String
         get() = try {
             val pInfo = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-            pInfo.versionName ?: "2.16"
+            pInfo.versionName ?: "2.17"
         } catch (e: Exception) {
-            "2.16"
+            "2.17"
         }
 
     val currentVersionCode: Long

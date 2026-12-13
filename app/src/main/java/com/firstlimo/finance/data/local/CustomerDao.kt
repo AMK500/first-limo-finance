@@ -53,6 +53,9 @@ interface CustomerDao {
     @Query("SELECT * FROM debt_transactions WHERE linkedFinancialTransactionId = :linkedId AND isDeleted = 0 LIMIT 1")
     suspend fun getDebtTransactionByLinkedId(linkedId: String): DebtTransactionEntity?
 
+    @Query("SELECT * FROM debt_transactions WHERE id = :id LIMIT 1")
+    suspend fun getDebtTransactionById(id: String): DebtTransactionEntity?
+
     @Query("SELECT COUNT(*) FROM debt_transactions WHERE linkedFinancialTransactionId = :linkedId")
     suspend fun countAnyDebtByLinkedId(linkedId: String): Int
 

@@ -4,6 +4,7 @@ import android.content.Context
 import com.firstlimo.finance.data.local.*
 import com.firstlimo.finance.data.model.CustomerWithBalance
 import com.firstlimo.finance.data.model.DebtsSummary
+import com.firstlimo.finance.data.model.FinancialSummary
 import com.firstlimo.finance.data.model.FinancialTransaction
 import com.firstlimo.finance.data.model.TransactionType
 import com.firstlimo.finance.data.remote.FirestoreSyncService
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -18,7 +20,8 @@ class DebtsRepository(
     private val customerDao: CustomerDao,
     private val transactionDao: TransactionDao,
     private val context: Context? = null,
-    private val syncService: FirestoreSyncService = FirestoreSyncService()
+    private val syncService: FirestoreSyncService = FirestoreSyncService(),
+    private val cashCarryOverDao: CashCarryOverDao? = null
 ) {
     companion object {
         const val SYSTEM_CUSTOMER_NAME = "فرست ليموزين 🚖"
@@ -124,30 +127,63 @@ class DebtsRepository(
 
     /**
      * جلب قائمة العملاء مع أرصدتهم المحسوبة (أخذت، أعطيت، الصافي) مع احتساب الرصيد المرحّل
+     * لفرست ليموزين: يُحسب الرصيد مباشرة من دفتر النقدية المفتوح (التحصيل - المصاريف - الكوميسيون)
+     * لضمان التطابق التام دائماً مع صافي حساب فرست ليموزين في دفتر النقدية.
      */
     fun getCustomersWithBalance(userId: String): Flow<List<CustomerWithBalance>> {
+        val carryFlow = cashCarryOverDao?.getCarryOverFlow(userId) ?: flowOf(null)
         return combine(
             customerDao.getCustomers(userId),
-            customerDao.getAllDebtTransactions(userId)
-        ) { customers, transactions ->
+            customerDao.getAllDebtTransactions(userId),
+            transactionDao.getAllTransactions(userId),
+            carryFlow
+        ) { customers, transactions, finTransactions, carryOver ->
             val transByCustomer = transactions.groupBy { it.customerId }
+            val activeFin = finTransactions.filter { !it.isDeleted }
+            val settledFinIds = activeFin.filter { it.isSettled }.map { it.id }.toSet()
+            val limoSummary = FinancialSummary.calculate(activeFin.map { it.toDomain() }, carryOver)
+
             customers.map { customer ->
-                val list = transByCustomer[customer.id] ?: emptyList()
-                val rawTook = list.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
-                val rawGave = list.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
-                val carry = customer.carriedOverBalance
-                val totalTook = rawTook + (if (carry > 0) carry else 0.0)
-                val totalGave = rawGave + (if (carry < 0) -carry else 0.0)
-                val netBalance = totalTook - totalGave
-                val lastDate = list.firstOrNull()?.dateString
-                CustomerWithBalance(
-                    customer = customer,
-                    totalTook = totalTook,
-                    totalGave = totalGave,
-                    netBalance = netBalance,
-                    lastTransactionDate = lastDate,
-                    transactionsCount = list.size
-                )
+                if (customer.isSystem) {
+                    val openList = (transByCustomer[customer.id] ?: emptyList()).filter { tx ->
+                        tx.linkedFinancialTransactionId == null || tx.linkedFinancialTransactionId !in settledFinIds
+                    }
+                    val totalTook = limoSummary.totalCollection
+                    val totalGave = limoSummary.totalExpense + limoSummary.totalCommission
+                    val netBalance = limoSummary.netLimoBalance
+                    val lastDate = openList.firstOrNull()?.dateString ?: activeFin.firstOrNull {
+                        !it.isSettled && (
+                            it.type == TransactionType.COLLECTION.name ||
+                            it.type == TransactionType.EXPENSE.name ||
+                            it.type == TransactionType.COMMISSION.name
+                        )
+                    }?.dateString
+                    CustomerWithBalance(
+                        customer = customer,
+                        totalTook = totalTook,
+                        totalGave = totalGave,
+                        netBalance = netBalance,
+                        lastTransactionDate = lastDate,
+                        transactionsCount = openList.size
+                    )
+                } else {
+                    val list = transByCustomer[customer.id] ?: emptyList()
+                    val rawTook = list.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
+                    val rawGave = list.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
+                    val carry = customer.carriedOverBalance
+                    val totalTook = rawTook + (if (carry > 0) carry else 0.0)
+                    val totalGave = rawGave + (if (carry < 0) -carry else 0.0)
+                    val netBalance = totalTook - totalGave
+                    val lastDate = list.firstOrNull()?.dateString
+                    CustomerWithBalance(
+                        customer = customer,
+                        totalTook = totalTook,
+                        totalGave = totalGave,
+                        netBalance = netBalance,
+                        lastTransactionDate = lastDate,
+                        transactionsCount = list.size
+                    )
+                }
             }
         }
     }
@@ -254,6 +290,10 @@ class DebtsRepository(
         isSystemCustomer: Boolean
     ) {
         var linkedFinId = transaction.linkedFinancialTransactionId
+        if (linkedFinId == null && transaction.id.isNotBlank()) {
+            linkedFinId = customerDao.getDebtTransactionById(transaction.id)?.linkedFinancialTransactionId
+        }
+        var savedFinEntity: TransactionEntity? = null
 
         // إذا كان العميل هو "فرست ليموزين"، نربط العملية تلقائياً بالمالية
         if (isSystemCustomer) {
@@ -290,6 +330,7 @@ class DebtsRepository(
                 settlementId = existingFin?.settlementId
             )
             transactionDao.insertTransaction(finEntity)
+            savedFinEntity = finEntity
         }
 
         val updatedTx = transaction.copy(
@@ -300,6 +341,9 @@ class DebtsRepository(
 
         try {
             syncService.uploadDebtTransaction(transaction.userId, updatedTx)
+            if (savedFinEntity != null) {
+                syncService.uploadTransaction(transaction.userId, savedFinEntity.toDomain())
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -341,6 +385,44 @@ class DebtsRepository(
         customerDao.softDeleteDebtTransactionsForCustomer(customer.id, now)
         customerDao.updateCarriedOverBalance(customer.id, newCarriedOverBalance, now)
 
+        val deletedFinList = mutableListOf<TransactionEntity>()
+        if (customer.isSystem) {
+            for (tx in transactionsToClear) {
+                val linkedId = tx.linkedFinancialTransactionId
+                if (!linkedId.isNullOrBlank()) {
+                    val fin = transactionDao.getTransactionById(linkedId)
+                    if (fin != null && !fin.isDeleted) {
+                        deletedFinList.add(fin)
+                    }
+                    transactionDao.softDeleteTransaction(linkedId, now)
+                }
+            }
+            if (cashCarryOverDao != null && customer.userId.isNotBlank()) {
+                val currentCarry = cashCarryOverDao.getCarryOver(customer.userId)
+                    ?: CashCarryOverEntity(userId = customer.userId)
+                val updatedCarry = if (newCarriedOverBalance == 0.0) {
+                    currentCarry.copy(
+                        collectionOffset = 0.0,
+                        expenseOffset = 0.0,
+                        commissionOffset = 0.0,
+                        updatedAt = now
+                    )
+                } else {
+                    val clearedOpenFin = deletedFinList.filter { !it.isSettled }
+                    val addCol = clearedOpenFin.filter { it.type == TransactionType.COLLECTION.name }.sumOf { it.amount }
+                    val addExp = clearedOpenFin.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amount }
+                    val addCom = clearedOpenFin.filter { it.type == TransactionType.COMMISSION.name }.sumOf { it.amount }
+                    currentCarry.copy(
+                        collectionOffset = currentCarry.collectionOffset + addCol,
+                        expenseOffset = currentCarry.expenseOffset + addExp,
+                        commissionOffset = currentCarry.commissionOffset + addCom,
+                        updatedAt = now
+                    )
+                }
+                cashCarryOverDao.upsertCarryOver(updatedCarry)
+            }
+        }
+
         val updatedCustomer = customer.copy(carriedOverBalance = newCarriedOverBalance, updatedAt = now)
         if (customer.userId.isNotBlank()) {
             try {
@@ -348,6 +430,9 @@ class DebtsRepository(
                 if (transactionsToClear.isNotEmpty()) {
                     val deletedList = transactionsToClear.map { it.copy(isDeleted = true, updatedAt = now) }
                     syncService.uploadBatchDebtTransactions(customer.userId, deletedList)
+                }
+                for (fin in deletedFinList) {
+                    syncService.uploadTransaction(customer.userId, fin.toDomain().copy(isDeleted = true, updatedAt = now))
                 }
             } catch (e: Exception) {
                 e.printStackTrace()

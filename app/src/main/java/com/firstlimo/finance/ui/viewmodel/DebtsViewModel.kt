@@ -22,7 +22,8 @@ class DebtsViewModel(application: Application) : AndroidViewModel(application) {
     private val debtsRepository = DebtsRepository(
         customerDao = database.customerDao(),
         transactionDao = database.transactionDao(),
-        context = application
+        context = application,
+        cashCarryOverDao = database.cashCarryOverDao()
     )
 
     private val _currentUserId = MutableStateFlow("")
@@ -111,6 +112,14 @@ class DebtsViewModel(application: Application) : AndroidViewModel(application) {
             else debtsRepository.getTransactionsForCustomer(customerId)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val settledFinancialIds: StateFlow<Set<String>> = _currentUserId
+        .flatMapLatest { userId ->
+            database.transactionDao().getAllTransactions(userId).map { list ->
+                list.filter { !it.isDeleted && it.isSettled }.map { it.id }.toSet()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     fun setUserId(userId: String) {
         _currentUserId.value = userId
@@ -220,6 +229,9 @@ class DebtsViewModel(application: Application) : AndroidViewModel(application) {
         dueDate: String? = null
     ) {
         viewModelScope.launch {
+            val existing = if (editingId != null) {
+                selectedCustomerTransactions.value.firstOrNull { it.id == editingId }
+            } else null
             val transaction = DebtTransactionEntity(
                 id = editingId ?: java.util.UUID.randomUUID().toString(),
                 userId = _currentUserId.value,
@@ -230,6 +242,8 @@ class DebtsViewModel(application: Application) : AndroidViewModel(application) {
                 timeString = time,
                 notes = notes,
                 receiptImagePath = receiptPath,
+                linkedFinancialTransactionId = existing?.linkedFinancialTransactionId,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                 dueDateString = dueDate
             )
             debtsRepository.saveDebtTransaction(transaction, isSystemCustomer)

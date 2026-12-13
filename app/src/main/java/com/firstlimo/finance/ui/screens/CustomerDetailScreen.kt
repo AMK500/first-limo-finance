@@ -47,8 +47,10 @@ fun CustomerDetailScreen(
 ) {
     val context = LocalContext.current
     val transactions by viewModel.selectedCustomerTransactions.collectAsState()
+    val settledFinancialIds by viewModel.settledFinancialIds.collectAsState()
     val allCustomersWithBalance by viewModel.allCustomersWithBalance.collectAsState()
-    val currentCustomer = allCustomersWithBalance.firstOrNull { it.customer.id == customer.id }?.customer ?: customer
+    val customerWithBalance = allCustomersWithBalance.firstOrNull { it.customer.id == customer.id }
+    val currentCustomer = customerWithBalance?.customer ?: customer
     val lastUndo by viewModel.lastUndoSnapshot.collectAsState()
 
     var showAddSheet by remember { mutableStateOf(false) }
@@ -60,24 +62,33 @@ fun CustomerDetailScreen(
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var selectedPeriod by remember { mutableStateOf("الكل") }
 
+    val openTransactions = remember(transactions, currentCustomer.isSystem, settledFinancialIds) {
+        if (currentCustomer.isSystem) {
+            transactions.filter { it.linkedFinancialTransactionId == null || it.linkedFinancialTransactionId !in settledFinancialIds }
+        } else {
+            transactions
+        }
+    }
+
     val todayStr = com.firstlimo.finance.utils.DateUtils.getCurrentDate()
-    val filteredTransactions = remember(transactions, selectedPeriod) {
+    val filteredTransactions = remember(openTransactions, selectedPeriod) {
         when (selectedPeriod) {
-            "اليوم" -> transactions.filter { it.dateString == todayStr }
-            "هذا الأسبوع" -> transactions.filter { com.firstlimo.finance.utils.DateUtils.isWithinDays(it.dateString, 7) }
+            "اليوم" -> openTransactions.filter { it.dateString == todayStr }
+            "هذا الأسبوع" -> openTransactions.filter { com.firstlimo.finance.utils.DateUtils.isWithinDays(it.dateString, 7) }
             "هذا الشهر" -> {
                 val prefix = todayStr.substringBeforeLast("-")
-                transactions.filter { it.dateString.startsWith(prefix) }
+                openTransactions.filter { it.dateString.startsWith(prefix) }
             }
-            else -> transactions
+            else -> openTransactions
         }
     }
 
     val carryOver = if (selectedPeriod == "الكل") currentCustomer.carriedOverBalance else 0.0
     val rawTook = filteredTransactions.filter { it.type == DebtType.TOOK.name }.sumOf { it.amount }
     val rawGave = filteredTransactions.filter { it.type == DebtType.GAVE.name }.sumOf { it.amount }
-    val totalTook = rawTook + (if (carryOver > 0) carryOver else 0.0)
-    val totalGave = rawGave + (if (carryOver < 0) -carryOver else 0.0)
+    val useSystemSyncedTotals = currentCustomer.isSystem && selectedPeriod == "الكل" && customerWithBalance != null
+    val totalTook = if (useSystemSyncedTotals) customerWithBalance!!.totalTook else rawTook + (if (carryOver > 0) carryOver else 0.0)
+    val totalGave = if (useSystemSyncedTotals) customerWithBalance!!.totalGave else rawGave + (if (carryOver < 0) -carryOver else 0.0)
     val netBalance = totalTook - totalGave
 
     val formatter = DecimalFormat("#,##0.00")
