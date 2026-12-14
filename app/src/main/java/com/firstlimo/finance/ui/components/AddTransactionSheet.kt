@@ -14,8 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -74,6 +76,8 @@ fun AddTransactionSheet(
     var timeText by remember { mutableStateOf(editingTransaction?.timeString ?: DateUtils.getCurrentTime()) }
     var receiptImagePath by remember { mutableStateOf(editingTransaction?.receiptImagePath) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
 
     // لاقط الصور من المعرض للفواتير
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -487,41 +491,55 @@ fun AddTransactionSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // التاريخ والوقت
+            // التاريخ والوقت (اختيار بالتقويم ومنتقي الساعة)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
+                PickerFieldBox(
+                    label = "التاريخ",
                     value = dateText,
-                    onValueChange = { dateText = it },
-                    label = { Text("التاريخ", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentBlue,
-                        unfocusedBorderColor = DarkCardBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedContainerColor = DarkCardSurface,
-                        unfocusedContainerColor = DarkCardSurface
-                    )
+                    icon = Icons.Default.CalendarMonth,
+                    accentColor = AccentBlue,
+                    onClick = {
+                        keyboardController?.hide()
+                        showDatePicker = true
+                    },
+                    modifier = Modifier.weight(1f)
                 )
 
-                OutlinedTextField(
+                PickerFieldBox(
+                    label = "الوقت",
                     value = timeText,
-                    onValueChange = { timeText = it },
-                    label = { Text("الوقت", color = TextSecondary) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentBlue,
-                        unfocusedBorderColor = DarkCardBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedContainerColor = DarkCardSurface,
-                        unfocusedContainerColor = DarkCardSurface
-                    )
+                    icon = Icons.Default.AccessTime,
+                    accentColor = AccentBlue,
+                    onClick = {
+                        keyboardController?.hide()
+                        showTimePicker = true
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (showDatePicker) {
+                AppDatePickerDialog(
+                    initialDateString = dateText,
+                    onDismiss = { showDatePicker = false },
+                    onDateSelected = { picked ->
+                        dateText = picked
+                        showDatePicker = false
+                    }
+                )
+            }
+
+            if (showTimePicker) {
+                AppTimePickerDialog(
+                    initialTimeString = timeText,
+                    onDismiss = { showTimePicker = false },
+                    onTimeSelected = { picked ->
+                        timeText = picked
+                        showTimePicker = false
+                    }
                 )
             }
 
